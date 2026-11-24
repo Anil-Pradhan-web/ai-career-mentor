@@ -55,7 +55,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run tests
-        run: python -m pytest -p no:cacheprovider
+        run: python -m pytest -p no:cacheprovider --timeout=60
         env:
           PYTHONPATH: .
           # Use SQLite in CI (no Neon needed for tests)

@@ -1,17 +1,71 @@
 import axios from "axios";
 import { toast } from "react-hot-toast";
 
+/**
+ * Vite statically replaces `import.meta.env.*` at build time.
+ * `process` does not exist in the browser runtime, so Node-style
+ * `process.env.NEXT_PUBLIC_*` reads throw `ReferenceError` here.
+ */
+const ENV = import.meta.env;
+
+const FALLBACK_API_URL = "http://localhost:8000";
+
+/** Trims whitespace and trailing slashes so `${base}/path` never doubles up. */
+const normalizeUrl = (value: string): string => value.trim().replace(/\/+$/, "");
+
+/** Resolves the backend base URL: VITE_API_URL → NEXT_PUBLIC_API_URL → localhost. */
+const resolveApiBaseUrl = (): string => {
+    const raw = ENV.VITE_API_URL || ENV.NEXT_PUBLIC_API_URL;
+    if (!raw || !raw.trim()) return FALLBACK_API_URL;
+    return normalizeUrl(raw);
+};
+
+/** Fully resolved backend base URL, safe to use for axios and native fetch(). */
+export const API_BASE_URL = resolveApiBaseUrl();
+
 const client = axios.create({
-    baseURL: process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000",
+    baseURL: API_BASE_URL,
     headers: { "Content-Type": "application/json" },
 });
 
 // Attach JWT token to every request if available
 client.interceptors.request.use((config) => {
     const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-    if (token) config.headers.Authorization = `Bearer ${token}`;
+    if (token && token !== "null" && token !== "undefined") {
+        config.headers.Authorization = `Bearer ${token}`;
+    }
     return config;
 });
+
+// Single-flight refresh token promise de-duplication
+let activeRefreshPromise: Promise<string> | null = null;
+
+const refreshAccessToken = async (refreshToken: string): Promise<string> => {
+    if (!activeRefreshPromise) {
+        activeRefreshPromise = (async () => {
+            try {
+                const { data } = await axios.post(
+                    `${client.defaults.baseURL}/auth/refresh`,
+                    { refresh_token: refreshToken }
+                );
+                const newToken = data.access_token;
+                if (typeof window !== "undefined") {
+                    localStorage.setItem("token", newToken);
+                    if (data.refresh_token && data.refresh_token !== "null" && data.refresh_token !== "undefined") {
+                        localStorage.setItem("refreshToken", data.refresh_token);
+                    }
+                    if (data.name && data.name !== "null" && data.name !== "undefined") {
+                        localStorage.setItem("userName", data.name);
+                    }
+                }
+                return newToken;
+            } finally {
+                activeRefreshPromise = null;
+            }
+        })();
+    }
+    return activeRefreshPromise;
+};
 
 // Global response interceptor
 client.interceptors.response.use(
@@ -29,21 +83,17 @@ client.interceptors.response.use(
             const originalRequest = error.config as any;
             const refreshToken = typeof window !== "undefined" ? localStorage.getItem("refreshToken") : null;
 
-            if (refreshToken && originalRequest && !originalRequest._retry) {
+            if (refreshToken && refreshToken !== "null" && refreshToken !== "undefined" && originalRequest && !originalRequest._retry) {
                 originalRequest._retry = true;
                 try {
-                    const { data } = await axios.post(
-                        `${client.defaults.baseURL}/auth/refresh`,
-                        { refresh_token: refreshToken }
-                    );
-                    localStorage.setItem("token", data.access_token);
-                    if (data.refresh_token) localStorage.setItem("refreshToken", data.refresh_token);
-                    if (data.name) localStorage.setItem("userName", data.name);
+                    const newAccessToken = await refreshAccessToken(refreshToken);
                     originalRequest.headers = originalRequest.headers || {};
-                    originalRequest.headers.Authorization = `Bearer ${data.access_token}`;
+                    originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
                     return client(originalRequest);
                 } catch {
-                    localStorage.removeItem("refreshToken");
+                    if (typeof window !== "undefined") {
+                        localStorage.removeItem("refreshToken");
+                    }
                 }
             }
 
@@ -54,6 +104,7 @@ client.interceptors.response.use(
                 localStorage.removeItem("token");
                 localStorage.removeItem("refreshToken");
                 localStorage.removeItem("userName");
+                localStorage.removeItem("userEmail");
                 setTimeout(() => { window.location.href = "/login"; }, 1000);
             }
         }
@@ -64,8 +115,7 @@ client.interceptors.response.use(
 export default client;
 
 /** Returns the base API URL for use with native fetch() SSE calls. */
-export const getBaseUrl = (): string =>
-    process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const getBaseUrl = (): string => API_BASE_URL;
 
 /** Returns Authorization header for use with native fetch() calls. */
 export const getAuthHeaders = (): Record<string, string> => {
@@ -75,20 +125,23 @@ export const getAuthHeaders = (): Record<string, string> => {
 
 /**
  * Resolves the WebSocket base URL with automatic TLS/SSL protocol resolution (ws:// vs wss://).
- * Seamlessly derives from NEXT_PUBLIC_WS_URL or NEXT_PUBLIC_API_URL, with local fallback.
+ * Seamlessly derives from VITE_WS_URL / NEXT_PUBLIC_WS_URL or the API URL, with local fallback.
  */
 export const getWsBaseUrl = (): string => {
+    const explicitWsUrl = ENV.VITE_WS_URL || ENV.NEXT_PUBLIC_WS_URL;
+    const apiUrl = ENV.VITE_API_URL || ENV.NEXT_PUBLIC_API_URL;
+
     // 1. Explicit WS URL environment variable
-    if (process.env.NEXT_PUBLIC_WS_URL) {
-        const raw = process.env.NEXT_PUBLIC_WS_URL.trim();
+    if (explicitWsUrl && explicitWsUrl.trim()) {
+        const raw = explicitWsUrl.trim();
         const cleanHost = raw.replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").replace(/\/+$/, "");
         const proto = raw.startsWith("wss://") ? "wss:" : raw.startsWith("ws://") ? "ws:" : (typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:");
         return `${proto}//${cleanHost}`;
     }
 
-    // 2. Derive automatically from NEXT_PUBLIC_API_URL (Production Render/Vercel)
-    if (process.env.NEXT_PUBLIC_API_URL) {
-        const raw = process.env.NEXT_PUBLIC_API_URL.trim();
+    // 2. Derive automatically from the API URL (Production Render/Vercel)
+    if (apiUrl && apiUrl.trim()) {
+        const raw = apiUrl.trim();
         const cleanHost = raw.replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").replace(/\/+$/, "");
         const proto = raw.startsWith("https://") ? "wss:" : raw.startsWith("http://") ? "ws:" : (typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:");
         return `${proto}//${cleanHost}`;
@@ -105,5 +158,3 @@ export const getWsBaseUrl = (): string => {
 
     return "ws://localhost:8000";
 };
-
-

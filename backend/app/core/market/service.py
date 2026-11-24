@@ -405,17 +405,29 @@ def extract_metrics_deterministic(
     region = _region_for_location(location)
 
     # --- Extract companies mentioned in context ---
+    STOP_COMPANIES = {
+        "the", "and", "for", "with", "this", "that", "role", "location", "salary",
+        "skills", "experience", "rsu", "market", "remote", "hybrid", "onsite",
+        "full-time", "part-time", "contract", "careers", "jobs", "openings",
+        "positions", "benefits", "equity", "bonus", "fresher", "senior", "junior",
+        "lead", "manager", "engineer", "developer", "analyst", "intern", "internship",
+        "degree", "opportunity", "team", "company", "requirements", "responsibilities",
+        "qualifications", "india", "united states", "america", "global", "europe",
+        "bachelor", "master", "phd", "interview", "application", "candidates", "overview"
+    }
+
     company_patterns = [
-        r"(?:at|from|by|@)\s+([A-Z][A-Za-z&.]+(?:\s+[A-Z][A-Za-z&.]+)*)",
-        r"([A-Z][A-Za-z&.]+)\s+(?:is|are|has|was|were)\s+(?:hiring|looking|seeking|recruiting)",
-        r"([A-Z][A-Za-z&.]+)\s+(?:careers|jobs|openings|positions)",
+        r"(?:at|from|by|@)\s+([A-Z][A-Za-z0-9&.]+(?:\s+[A-Z][A-Za-z0-9&.]+)*)",
+        r"([A-Z][A-Za-z0-9&.]+)\s+(?:is|are|has|was|were)\s+(?:hiring|looking|seeking|recruiting)",
+        r"([A-Z][A-Za-z0-9&.]+)\s+(?:careers|jobs|openings|positions)",
     ]
     found_companies = set()
     for pat in company_patterns:
         for match in re.finditer(pat, context):
             name = match.group(1).strip()
-            if len(name) > 2 and name.lower() not in {"the", "and", "for", "with", "this", "that", "role", "location", "salary", "skills"}:
-                found_companies.add(name)
+            if len(name) >= 3 and name.lower() not in STOP_COMPANIES:
+                if not any(token.lower() in STOP_COMPANIES for token in name.split()):
+                    found_companies.add(name)
     hiring_companies = [{"name": c, "hiring_volume": "Active openings"} for c in list(found_companies)[:5]]
 
     # --- Count hiring signals for volume estimate ---
@@ -430,36 +442,78 @@ def extract_metrics_deterministic(
     else:
         hiring_volume = "Active market — see companies and summary"
 
-    # --- Extract salary numbers ---
+    # --- Extract salary numbers safely per region ---
     salary_min = None
     salary_max = None
-    salary_patterns = [
-        r"(?:₹|INR|Rs\.?)\s*([\d.]+)\s*(?:L|Lakh|lakh)",
-        r"(?:₹|INR|Rs\.?)\s*([\d,]+)",
-        r"\$([\d,]+)",
-        r"([\d.]+)\s*(?:LPA|lpa|per annum|p\.a\.)",
-    ]
-    for pat in salary_patterns:
-        nums = re.findall(pat, context)
-        if nums:
-            parsed = []
-            for n in nums:
-                val = float(n.replace(",", ""))
-                if "L" in context[max(0, context.find(n)-5):context.find(n)+len(n)+5] or "lakh" in context[max(0, context.find(n)-10):context.find(n)+len(n)+10].lower():
-                    val = val * 100000  # Convert lakhs to full number
-                parsed.append(val)
-            if len(parsed) >= 2:
-                salary_min = min(parsed)
-                salary_max = max(parsed)
-                break
-            elif len(parsed) == 1:
-                salary_min = parsed[0] * 0.7
-                salary_max = parsed[0] * 1.5
-                break
+    region_currency = region["currency"]
+    symbol = region["symbol"]
 
-    if salary_min and salary_max:
-        salary_formatted = f"{region['symbol']}{salary_min:,.0f} – {region['symbol']}{salary_max:,.0f} per annum"
+    if region_currency == "INR":
+        lakh_matches = re.findall(r"(?:₹|INR|Rs\.?)\s*([\d.]+)\s*(?:-\s*([\d.]+)\s*)?(?:L|Lakh|lakh|LPA|lpa)", context, re.IGNORECASE)
+        lpa_bare = re.findall(r"\b([\d.]+)\s*(?:-\s*([\d.]+)\s*)?(?:LPA|lpa)\b", context, re.IGNORECASE)
+        all_lakh_matches = lakh_matches + lpa_bare
+        
+        parsed_inr = []
+        for m in all_lakh_matches:
+            try:
+                v1 = float(m[0]) * 100000.0
+                if 100000.0 <= v1 <= 30000000.0:
+                    parsed_inr.append(v1)
+                if m[1]:
+                    v2 = float(m[1]) * 100000.0
+                    if 100000.0 <= v2 <= 30000000.0:
+                        parsed_inr.append(v2)
+            except (ValueError, TypeError):
+                continue
+
+        if not parsed_inr:
+            raw_inr = re.findall(r"(?:₹|INR|Rs\.?)\s*([\d,]{6,12})", context, re.IGNORECASE)
+            for r_val in raw_inr:
+                try:
+                    num = float(r_val.replace(",", ""))
+                    if 100000.0 <= num <= 30000000.0:
+                        parsed_inr.append(num)
+                except ValueError:
+                    continue
+
+        if len(parsed_inr) >= 2:
+            p_min, p_max = min(parsed_inr), max(parsed_inr)
+            if p_max / max(1.0, p_min) <= 10.0:
+                salary_min, salary_max = p_min, p_max
+        elif len(parsed_inr) == 1:
+            salary_min = parsed_inr[0] * 0.8
+            salary_max = parsed_inr[0] * 1.3
     else:
+        usd_matches = re.findall(r"\$([\d,.]+)\s*(k|K)?\b", context)
+        parsed_usd = []
+        for m in usd_matches:
+            try:
+                raw_num = float(m[0].replace(",", ""))
+                if m[1] or raw_num < 1000.0:
+                    raw_num *= 1000.0
+                if 20000.0 <= raw_num <= 2500000.0:
+                    parsed_usd.append(raw_num)
+            except ValueError:
+                continue
+
+        if len(parsed_usd) >= 2:
+            p_min, p_max = min(parsed_usd), max(parsed_usd)
+            if p_max / max(1.0, p_min) <= 10.0:
+                salary_min, salary_max = p_min, p_max
+        elif len(parsed_usd) == 1:
+            salary_min = parsed_usd[0] * 0.85
+            salary_max = parsed_usd[0] * 1.25
+
+    if salary_min and salary_max and salary_min > 0:
+        if salary_min > salary_max:
+            salary_min, salary_max = salary_max, salary_min
+        if region_currency == "INR":
+            salary_formatted = f"₹{salary_min/100000:.1f}L – ₹{salary_max/100000:.1f}L per annum"
+        else:
+            salary_formatted = f"{symbol}{salary_min:,.0f} – {symbol}{salary_max:,.0f} per annum"
+    else:
+        salary_min = None
+        salary_max = None
         salary_formatted = "Live salary data unavailable"
 
     return {
@@ -523,6 +577,7 @@ def _llm_summary(role: str, location: str, context: str, provider: Optional[str]
         user_content=user_content,
         response_model=MarketIntelligenceModel,
         temperature=0.2,
+        provider=provider,
     )
 
     return result
@@ -568,7 +623,8 @@ async def get_market_intelligence(
     senior_level = (seniority or cls["seniority"]).lower()
     if senior_level in ["middle", "mid"]:
         senior_level = "mid"
-    active_provider = "groq"
+    active_provider = provider or "groq"
+    region = _region_for_location(location)
 
     # 1. Fetch live search context
     context = await get_live_context(role, location, senior_level)
@@ -584,7 +640,44 @@ async def get_market_intelligence(
 
     if isinstance(llm_res, dict):
         summary = llm_res.get("summary") or "Live market signals found for this role and location."
-        salary_range = llm_res.get("salary_range") or metrics["salary_range"]
+        
+        # Sanity check on LLM-extracted salary_range to prevent cross-currency / scale mixing
+        raw_sr = llm_res.get("salary_range")
+        if isinstance(raw_sr, dict):
+            s_min = raw_sr.get("min")
+            s_max = raw_sr.get("max")
+            if s_min is not None and s_max is not None:
+                try:
+                    s_min = float(s_min)
+                    s_max = float(s_max)
+                    # Normalize Lakhs if LLM returned small float in INR region
+                    if region["currency"] == "INR":
+                        if s_min < 100.0:
+                            s_min *= 100000.0
+                        if s_max < 100.0:
+                            s_max *= 100000.0
+                    # Validate sanity bounds
+                    if s_min <= 0 or s_max / max(1.0, s_min) > 10.0 or s_min > s_max:
+                        salary_range = metrics["salary_range"]
+                    else:
+                        sym = region["symbol"]
+                        if region["currency"] == "INR":
+                            fmt = f"₹{s_min/100000:.1f}L – ₹{s_max/100000:.1f}L per annum"
+                        else:
+                            fmt = f"{sym}{s_min:,.0f} – {sym}{s_max:,.0f} per annum"
+                        salary_range = {
+                            "min": s_min,
+                            "max": s_max,
+                            "currency": region["currency"],
+                            "formatted": raw_sr.get("formatted") or fmt,
+                        }
+                except (ValueError, TypeError):
+                    salary_range = metrics["salary_range"]
+            else:
+                salary_range = metrics["salary_range"]
+        else:
+            salary_range = metrics["salary_range"]
+
         market_trend = llm_res.get("market_trend") or metrics["market_trend"]
         hiring_volume = llm_res.get("hiring_volume") or metrics["hiring_volume"]
 

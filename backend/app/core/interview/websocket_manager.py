@@ -297,10 +297,32 @@ async def handle_websocket_connection(
     active_session_key = None
     session_data = None
 
+    # Resolve token from:
+    # 1. URL Query Param (legacy fallback)
+    # 2. Sec-WebSocket-Protocol header (e.g. "access_token, <jwt>")
+    # 3. Authorization header
+    resolved_token = token
+    negotiated_subprotocol = None
+
+    raw_protocols = websocket.headers.get("sec-websocket-protocol", "")
+    if not resolved_token and raw_protocols:
+        protocols = [p.strip() for p in raw_protocols.split(",") if p.strip()]
+        if len(protocols) >= 2 and protocols[0] in ("access_token", "bearer"):
+            resolved_token = protocols[1]
+            negotiated_subprotocol = protocols[0]
+        elif len(protocols) == 1 and "." in protocols[0]:
+            resolved_token = protocols[0]
+            negotiated_subprotocol = "access_token"
+
+    if not resolved_token:
+        auth_hdr = websocket.headers.get("authorization", "")
+        if auth_hdr.lower().startswith("bearer "):
+            resolved_token = auth_hdr[7:].strip()
+
     from app.core.database import SessionLocal
     temp_db = SessionLocal()
     try:
-        current_user = _get_user_from_token(token, temp_db)
+        current_user = _get_user_from_token(resolved_token, temp_db)
         if current_user:
             current_user_id = str(current_user.id)
             current_user_name = current_user.name
@@ -311,17 +333,35 @@ async def handle_websocket_connection(
         temp_db.close()
 
     if not current_user_id:
-        await websocket.accept()
-        await _safe_send_json(websocket, {
-            "role": "system",
-            "type": "error",
-            "content": "Authentication required. Please log in again to practice mock interviews.",
-        })
-        await _safe_close(websocket, code=1008)
-        logger.warning(f"[interview] WebSocket auth rejected for session {session_id} - missing or invalid JWT.")
-        return
+        # Check if client sends an immediate in-band auth frame
+        await websocket.accept(subprotocol=negotiated_subprotocol)
+        try:
+            init_frame_raw = await asyncio.wait_for(websocket.receive_text(), timeout=4.0)
+            init_data = json.loads(init_frame_raw)
+            if init_data.get("type") == "auth" and init_data.get("token"):
+                temp_db2 = SessionLocal()
+                try:
+                    current_user = _get_user_from_token(init_data["token"], temp_db2)
+                    if current_user:
+                        current_user_id = str(current_user.id)
+                        current_user_name = current_user.name
+                finally:
+                    temp_db2.close()
+        except Exception:
+            pass
 
-    await websocket.accept()
+        if not current_user_id:
+            await _safe_send_json(websocket, {
+                "role": "system",
+                "type": "error",
+                "content": "Authentication required. Please log in again to practice mock interviews.",
+            })
+            await _safe_close(websocket, code=1008)
+            logger.warning(f"[interview] WebSocket auth rejected for session {session_id} - missing or invalid JWT.")
+            return
+    else:
+        await websocket.accept(subprotocol=negotiated_subprotocol)
+
     logger.info(f"[interview] WebSocket client accepted for session {session_id} (user={current_user_id}, role={role}, company={company})")
     if not await _safe_send_json(websocket, {"role": "system", "content": "Connected. Preparing your interview..."}):
         logger.info(f"Client disconnected immediately after accept for session {session_id}. Aborting.")

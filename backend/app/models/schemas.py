@@ -92,21 +92,18 @@ class RoadmapResponse(BaseModel):
 class MarketTrendsResponse(BaseModel):
     role: str
     location: str
+    seniority: Optional[str] = None
     market_trend: str
     salary_range: Any
-    currency: Optional[str] = "USD"
-    symbol: Optional[str] = "$"
-    is_remote: Optional[bool] = False
-    confidence: Optional[float] = 0.85
-    market_confidence: Optional[float] = 0.85
-    summary: Optional[str] = None
-    market_summary: Optional[str] = None
-    historical_salary: Optional[List[dict]] = []
-    historical_hiring: Optional[List[dict]] = []
-    top_skills: Optional[List[dict]] = []
-    top_companies: Optional[List[dict]] = []
-    company_hiring_stats: Optional[List[dict]] = []
+    hiring_volume: Optional[str] = "Active market"
     top_skills_freq: Optional[List[dict]] = []
+    hiring_companies: Optional[List[dict]] = []
+    summary: Optional[str] = None
+    sources: Optional[List[str]] = []
+    provider: Optional[str] = "groq"
+    is_live: Optional[bool] = True
+    negotiation_tactics: Optional[Any] = None
+    emerging_signals: Optional[Any] = None
 
 
 # ── Interview ─────────────────────────────────────────────────────────────────

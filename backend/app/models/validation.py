@@ -148,15 +148,15 @@ class MarketTrendsModel(BaseModel):
     top_skills_freq: List[Dict[str, Any]]
     summary: Optional[str] = ""
     sources: List[str] = []
-    negotiation_tactics: List[str] = []
-    emerging_signals: List[str] = []
+    negotiation_tactics: Any = []
+    emerging_signals: Any = []
 
     @field_validator("negotiation_tactics", "emerging_signals", mode="before")
     @classmethod
-    def normalise_market_lists(cls, v: Any) -> List[str]:
-        if not isinstance(v, list):
-            return []
-        return [str(x) for x in v if x is not None]
+    def normalise_market_lists(cls, v: Any) -> Any:
+        if isinstance(v, (dict, list)):
+            return v
+        return []
 
 
 # ── LinkedIn Strategy ─────────────────────────────────────────────────────────

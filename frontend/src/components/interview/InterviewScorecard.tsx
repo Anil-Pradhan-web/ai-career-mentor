@@ -6,7 +6,7 @@ import {
     ChevronDown, ChevronUp, ArrowRight, ShieldCheck, Zap,
     BookOpen, ExternalLink, HelpCircle
 } from "lucide-react";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 
 interface QuestionReviewItem {
@@ -326,7 +326,7 @@ export default function InterviewScorecard({
 
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
                     <Link
-                        href="/dashboard/roadmap"
+                        to="/dashboard/roadmap"
                         className="btn btn-primary"
                         style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "0.85rem", fontWeight: 700, textDecoration: "none" }}
                     >

@@ -1,5 +1,5 @@
 import React from "react";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 
 export default function Footer() {
   const scrollTo = (href: string) => {
@@ -13,7 +13,7 @@ export default function Footer() {
         <div className="flex flex-col md:flex-row items-center justify-between gap-6">
           {/* Left: Logo + System Status */}
           <div className="flex items-center gap-4">
-            <Link href="/" className="flex items-center gap-2 no-underline">
+            <Link to="/" className="flex items-center gap-2 no-underline">
               <img src="/icon.svg" alt="CareerMentor.ai" className="w-6 h-6 object-contain shrink-0" />
               <span className="font-display font-bold text-xs" style={{ color: "var(--fg-primary)" }}>
                 CareerMentor<span style={{ color: "var(--brand)" }}>.ai</span>

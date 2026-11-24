@@ -1,6 +1,6 @@
+from typing import Generator
 from sqlalchemy import create_engine
-from sqlalchemy.orm import declarative_base
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
 
 from app.core.config import settings
 
@@ -29,43 +29,19 @@ engine = create_engine(
     **_pool_kwargs,
 )
 
-def run_db_migrations():
-    """Ensure newly added columns exist in SQLite or Postgres tables."""
-    try:
-        from sqlalchemy import text, inspect
-        inspector = inspect(engine)
-        table_names = inspector.get_table_names()
-        
-        with engine.begin() as conn:
-            if 'daily_analytics' in table_names:
-                columns = [col['name'] for col in inspector.get_columns('daily_analytics')]
-                for col_name in ['groq_cost', 'nvidia_cost', 'google_cost', 'openrouter_cost']:
-                    if col_name not in columns:
-                        conn.execute(text(f"ALTER TABLE daily_analytics ADD COLUMN {col_name} FLOAT DEFAULT 0.0"))
-
-            if 'career_analyses' in table_names:
-                ca_columns = [col['name'] for col in inspector.get_columns('career_analyses')]
-                if 'executive_summary' not in ca_columns:
-                    conn.execute(text("ALTER TABLE career_analyses ADD COLUMN executive_summary JSON"))
-    except Exception:
-        pass
-
-# Run auto-migration check once on engine setup
-run_db_migrations()
-
 # ─── Session ───────────────────────────────────────────────────────────────────
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-# ─── Base ──────────────────────────────────────────────────────────────────────
-Base = declarative_base()
+# ─── Base (SQLAlchemy 2.0 DeclarativeBase) ────────────────────────────────────
+class Base(DeclarativeBase):
+    pass
 
 
 # ─── Dependency (use in FastAPI routes via Depends) ────────────────────────────
-def get_db():
+def get_db() -> Generator[Session, None, None]:
     """Yield a DB session and ensure it's closed after the request."""
     db = SessionLocal()
     try:
         yield db
     finally:
         db.close()
-

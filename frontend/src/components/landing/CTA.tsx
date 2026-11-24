@@ -1,5 +1,5 @@
 import React from "react";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 import { ArrowRight, Sparkles } from "lucide-react";
 
 export default function CTA() {
@@ -35,7 +35,7 @@ export default function CTA() {
             </div>
 
             <Link
-              href="/register"
+              to="/register"
               className="btn btn-primary shrink-0"
               style={{ padding: "16px 32px", fontSize: "0.75rem", fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase" }}
             >

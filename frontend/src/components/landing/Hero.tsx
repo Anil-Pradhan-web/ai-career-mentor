@@ -1,5 +1,5 @@
 import React from "react";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 import { ArrowRight, Play, Shield, Zap, CheckCircle2 } from "lucide-react";
 
 export default function Hero() {
@@ -50,7 +50,7 @@ export default function Hero() {
         {/* ── Action Buttons ── */}
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 mb-10">
           <Link
-            href="/register"
+            to="/register"
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-xl font-semibold text-sm text-white bg-gradient-to-r from-blue-600 via-blue-500 to-indigo-600 shadow-lg shadow-blue-500/25 hover:shadow-blue-500/40 hover:-translate-y-0.5 active:translate-y-0 transition-all border border-blue-400/30"
           >
             <span>Get Started Free</span>

@@ -2,7 +2,7 @@
 Per-user daily AI feature rate limiter.
 
 Uses Redis (Upstash) to track usage across multiple workers and restarts.
-Falls back to in-memory tracking if REDIS_URL is not configured.
+Falls back cleanly to in-memory tracking with expiration if Redis is offline or not configured.
 
 Bypassed if settings.DEBUG is True (Local machine testing).
 """
@@ -17,32 +17,32 @@ from app.core.config import settings
 
 # ── Limits config ─────────────────────────────────────────────────────────────
 DAILY_LIMITS: dict[str, int] = {
-    "interview": int(os.getenv("DAILY_LIMIT_INTERVIEW", "1")),
-    "resume": int(os.getenv("DAILY_LIMIT_RESUME", "1")),
-    "roadmap": int(os.getenv("DAILY_LIMIT_ROADMAP", "1")),
-    "linkedin": int(os.getenv("DAILY_LIMIT_LINKEDIN", "2")),
-    "market": int(os.getenv("DAILY_LIMIT_MARKET", "2")),
+    "interview": settings.DAILY_LIMIT_INTERVIEW,
+    "resume": settings.DAILY_LIMIT_RESUME,
+    "roadmap": settings.DAILY_LIMIT_ROADMAP,
+    "linkedin": settings.DAILY_LIMIT_LINKEDIN,
+    "market": settings.DAILY_LIMIT_MARKET,
 }
 
 GAP_BLOCK_DAYS: dict[str, int] = {
-    "interview": int(os.getenv("GAP_BLOCK_DAYS_INTERVIEW", "5")),
-    "roadmap": int(os.getenv("GAP_BLOCK_DAYS_ROADMAP", "3")),
-    "resume": int(os.getenv("GAP_BLOCK_DAYS_RESUME", "1")),
-    "linkedin": int(os.getenv("GAP_BLOCK_DAYS_LINKEDIN", "1")),
+    "interview": settings.GAP_BLOCK_DAYS_INTERVIEW,
+    "roadmap": settings.GAP_BLOCK_DAYS_ROADMAP,
+    "resume": settings.GAP_BLOCK_DAYS_RESUME,
+    "linkedin": settings.GAP_BLOCK_DAYS_LINKEDIN,
 }
 
 # ── Redis Connection ──────────────────────────────────────────────────────────
-REDIS_URL = os.getenv("REDIS_URL", "")
+REDIS_URL = settings.REDIS_URL or os.getenv("REDIS_URL", "")
 redis_client = None
 
-if REDIS_URL and not settings.DEBUG:
+if REDIS_URL and not settings.DEBUG and settings.APP_ENV not in ("test", "testing"):
     try:
         # Add 3s timeout to prevent startup hang on slow networks
         redis_client = redis.from_url(
-            REDIS_URL, 
+            REDIS_URL,
             decode_responses=True,
             socket_connect_timeout=3,
-            socket_timeout=3
+            socket_timeout=3,
         )
         redis_client.ping()
         logger.info("Upstash Redis connection established for rate limiting.")
@@ -60,6 +60,16 @@ def _get_today_str() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
+def reset_in_memory_fallbacks() -> None:
+    """Reset all in-memory usage and block fallback tracking dictionaries."""
+    _usage_fallback.clear()
+    _usage_block_fallback.clear()
+
+
+# Alias for test suite compatibility
+reset_limits = reset_in_memory_fallbacks
+
+
 def get_usage(user_id: str | int, feature: str) -> int:
     """Return how many times this user has used this feature today."""
     uid = str(user_id)
@@ -71,7 +81,7 @@ def get_usage(user_id: str | int, feature: str) -> int:
             val = redis_client.get(key)
             return int(val) if val else 0
         except Exception as e:
-            logger.error(f"Redis get error: {e}")
+            logger.error(f"Redis get error: {e}. Falling back to in-memory.")
 
     bucket = _usage_fallback.get(uid, {}).get(feature)
     if not bucket or bucket["date"] != today:
@@ -90,7 +100,7 @@ def increment_usage(user_id: str | int, feature: str) -> int:
             new_count = redis_client.incr(key)
             if new_count == 1:
                 redis_client.expire(key, timedelta(days=1))
-            
+
             logger.info(f"[rate_limit] Redis increment: user={uid} feature={feature} count={new_count}")
 
             # Enforce multi-day gap block ONLY if limit is reached
@@ -105,7 +115,7 @@ def increment_usage(user_id: str | int, feature: str) -> int:
 
             return int(new_count)
         except Exception as e:
-            logger.error(f"Redis incr error: {e}")
+            logger.error(f"Redis incr error: {e}. Falling back to in-memory increment.")
 
     if uid not in _usage_fallback:
         _usage_fallback[uid] = {}
@@ -137,7 +147,6 @@ def check_daily_limit(user_id: str | int, feature: str) -> None:
     Check if user has exceeded their daily limit for this feature.
     Raises HTTP 429 if limit is reached.
     """
-    # Bypass for local development/testing
     if settings.DEBUG:
         return
 
@@ -147,6 +156,8 @@ def check_daily_limit(user_id: str | int, feature: str) -> None:
     if feature in GAP_BLOCK_DAYS:
         days = GAP_BLOCK_DAYS[feature]
         day_str = f"{days} days" if days > 1 else "day"
+        checked_block = False
+
         if redis_client:
             try:
                 block_exists = redis_client.exists(f"usage_block:{uid}:{feature}")
@@ -156,11 +167,13 @@ def check_daily_limit(user_id: str | int, feature: str) -> None:
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                         detail=f"This feature can only be accessed once every {day_str}. Please try again later.",
                     )
+                checked_block = True
             except HTTPException:
                 raise
             except Exception as e:
-                logger.error(f"Redis block check error: {e}")
-        else:
+                logger.error(f"Redis block check error: {e}. Falling back to in-memory block check.")
+
+        if not checked_block:
             block = _usage_block_fallback.get(uid, {}).get(feature)
             if block:
                 now = datetime.now(timezone.utc)
@@ -170,6 +183,8 @@ def check_daily_limit(user_id: str | int, feature: str) -> None:
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                         detail=f"This feature can only be accessed once every {day_str}. Please try again later.",
                     )
+                else:
+                    _usage_block_fallback.get(uid, {}).pop(feature, None)
 
     if feature not in DAILY_LIMITS:
         return
@@ -195,20 +210,22 @@ def is_gap_blocked(user_id: str | int, feature: str) -> bool:
         return False
     if feature not in GAP_BLOCK_DAYS:
         return False
-        
+
     uid = str(user_id)
     if redis_client:
         try:
             return bool(redis_client.exists(f"usage_block:{uid}:{feature}"))
         except Exception as e:
-            logger.error(f"Redis gap block check error: {e}")
-            
+            logger.error(f"Redis gap block check error: {e}. Falling back to in-memory.")
+
     # Check in-memory fallback
     block = _usage_block_fallback.get(uid, {}).get(feature)
     if block:
         if datetime.now(timezone.utc) < block["expires_at"]:
             return True
-            
+        else:
+            _usage_block_fallback.get(uid, {}).pop(feature, None)
+
     return False
 
 
@@ -223,12 +240,14 @@ def get_gap_block_remaining_seconds(user_id: str | int, feature: str) -> Optiona
             ttl = redis_client.ttl(f"usage_block:{uid}:{feature}")
             return int(ttl) if ttl and ttl > 0 else None
         except Exception as e:
-            logger.error(f"Redis block ttl error: {e}")
+            logger.error(f"Redis block ttl error: {e}. Falling back to in-memory.")
 
     block = _usage_block_fallback.get(uid, {}).get(feature)
     if block:
         remaining = (block["expires_at"] - datetime.now(timezone.utc)).total_seconds()
-        return int(remaining) if remaining > 0 else None
+        if remaining > 0:
+            return int(remaining)
+        else:
+            _usage_block_fallback.get(uid, {}).pop(feature, None)
 
     return None
-

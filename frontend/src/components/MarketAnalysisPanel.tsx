@@ -17,6 +17,30 @@ export default function MarketAnalysisPanel({ data, role }: Props) {
     const salaryLabel = salaryRange.formatted || "Data unavailable";
     const hasLiveData = data.is_live !== false;
 
+    // Normalize negotiation_tactics (handles both dictionary and list of strings)
+    const tactics: any = Array.isArray(data.negotiation_tactics)
+        ? {
+            base_salary_leverage: data.negotiation_tactics[0],
+            equity_and_bonuses: data.negotiation_tactics[1],
+            counter_offer_playbook: data.negotiation_tactics[2],
+        }
+        : data.negotiation_tactics;
+
+    // Normalize emerging_signals (handles both array of objects and array of strings)
+    const emergingSignals = Array.isArray(data.emerging_signals)
+        ? data.emerging_signals.map((sig: any, idx: number) => {
+            if (typeof sig === "string") {
+                const parts = sig.split(":");
+                return {
+                    domain: parts.length > 1 ? parts[0].trim() : `Signal ${idx + 1}`,
+                    growth_factor: "+30% YoY",
+                    recommended_focus: parts.length > 1 ? parts.slice(1).join(":").trim() : sig,
+                };
+            }
+            return sig;
+        })
+        : [];
+
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: "28px" }} className="animate-fade-up">
 

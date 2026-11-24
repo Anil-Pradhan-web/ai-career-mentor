@@ -1,70 +1,50 @@
 # ──────────────────────────────────────────────────────────────────────────────
-# 🐳 AI Career Mentor - Frontend Dockerfile (Production-Ready)
+# 🐳 AI Career Mentor - Frontend Dockerfile (Vite SPA + Nginx Alpine)
 # ──────────────────────────────────────────────────────────────────────────────
 
-# Stage 1: Dependencies
-FROM node:20-alpine AS deps
-
-WORKDIR /app
-
-# Copy package files (lockfile ensures deterministic installs)
-COPY package.json package-lock.json* ./
-
-# Install dependencies (ci = clean install from lockfile)
-RUN npm ci || npm install
-
-# Stage 2: Builder
+# Stage 1: Build
 FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Copy dependencies from deps stage
-COPY --from=deps /app/node_modules ./node_modules
+COPY package.json package-lock.json* ./
+RUN npm ci || npm install
+
 COPY . .
 
-# Build arguments for environment variables
-ARG NEXT_PUBLIC_API_URL
-ARG NEXT_PUBLIC_GOOGLE_CLIENT_ID
+# Build arguments for frontend configuration
+ARG VITE_API_URL
+ARG VITE_WS_URL
+ARG VITE_GOOGLE_CLIENT_ID
 
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
-ENV NEXT_PUBLIC_GOOGLE_CLIENT_ID=$NEXT_PUBLIC_GOOGLE_CLIENT_ID
+ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_WS_URL=$VITE_WS_URL
+ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 
-# Build the application
 RUN npm run build
 
-# Stage 3: Production Runner
-FROM node:20-alpine AS production
+# Stage 2: Production Nginx Server
+FROM nginx:alpine AS production
 
-WORKDIR /app
+# Copy custom nginx configuration for SPA routing
+RUN rm -rf /usr/share/nginx/html/*
+COPY --from=builder /app/dist /usr/share/nginx/html
 
-# Install dumb-init to handle signals properly
-RUN apk add --no-cache dumb-init
+# SPA fallback configuration to index.html
+RUN echo 'server { \
+    listen 3000; \
+    server_name localhost; \
+    location / { \
+        root /usr/share/nginx/html; \
+        index index.html index.htm; \
+        try_files $uri $uri/ /index.html; \
+    } \
+    error_page 500 502 503 504 /50x.html; \
+    location = /50x.html { \
+        root /usr/share/nginx/html; \
+    } \
+}' > /etc/nginx/conf.d/default.conf
 
-# Create non-root user for security
-RUN addgroup --system --gid 1001 nodejs && \
-    adduser --system --uid 1001 nextjs
-
-# Copy necessary files from builder
-COPY --from=builder --chown=nextjs:nodejs /app/public ./public
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
-
-# Set correct permissions
-RUN chown -R nextjs:nodejs /app
-
-USER nextjs
-
-# Expose port
 EXPOSE 3000
 
-# Set environment to production
-ENV NODE_ENV=production
-ENV PORT=3000
-ENV HOSTNAME="0.0.0.0"
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:3000 || exit 1
-
-# Start the application with dumb-init
-CMD ["dumb-init", "node", "server.js"]
+CMD ["nginx", "-g", "daemon off;"]

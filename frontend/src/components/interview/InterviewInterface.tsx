@@ -6,17 +6,9 @@ import {
     Loader2, Sparkles, Bot, User, CheckCircle2,
     ChevronRight, ArrowRight, CornerDownLeft, Play, X, Award, Layers, RotateCcw
 } from "lucide-react";
-import dynamic from "next/dynamic";
+import Editor from "@monaco-editor/react";
 import { ChatMessage } from "./ChatMessage";
 import { getWsBaseUrl } from "@/services/client";
-
-const Editor = dynamic(
-    () => import("@monaco-editor/react").catch((err) => {
-        console.error("Failed to load Monaco Editor:", err);
-        return { default: () => <div style={{ padding: "20px", color: "var(--fg-muted)" }}>Loading Code Editor...</div> };
-    }),
-    { ssr: false }
-);
 
 const LiveTimer = React.memo(() => {
     const [elapsed, setElapsed] = useState(0);
@@ -200,20 +192,30 @@ export default function InterviewInterface({
             `company=${encodeURIComponent(companyName)}&` +
             `company_style=${encodeURIComponent(companyStyle)}&` +
             `company_tier=${encodeURIComponent(companyTier)}&` +
-            `token=${encodeURIComponent(token)}&` +
             `type=${encodeURIComponent(type)}&` +
             `provider=${encodeURIComponent(preferredProvider)}&` +
             `role_level=${encodeURIComponent(roleLevel)}&` +
             `mode=${encodeURIComponent(mode)}&` +
             `topic_focus=${encodeURIComponent(topicFocus)}`;
 
-        const ws = new WebSocket(wsUrl);
+        const protocols = token ? ["access_token", token] : undefined;
+        let ws: WebSocket;
+        try {
+            ws = protocols ? new WebSocket(wsUrl, protocols) : new WebSocket(wsUrl);
+        } catch {
+            ws = new WebSocket(wsUrl);
+        }
         wsRef.current = ws;
 
         ws.onopen = () => {
             if (isCancelled) {
                 try { ws.close(); } catch {}
                 return;
+            }
+            if (token) {
+                try {
+                    ws.send(JSON.stringify({ type: "auth", token }));
+                } catch {}
             }
             setConnectionError(null);
             setStatus("Live Interview In Session");
@@ -1089,7 +1091,7 @@ export default function InterviewInterface({
                                 language={language}
                                 theme="vs-dark"
                                 value={codeVal}
-                                onChange={(val) => setCodeVal(val || "")}
+                                onChange={(val?: string) => setCodeVal(val || "")}
                                 options={{
                                     minimap: { enabled: false },
                                     fontSize: 13,

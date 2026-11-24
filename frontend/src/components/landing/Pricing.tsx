@@ -3,7 +3,7 @@
 import React from "react";
 import { Check, ArrowRight, Zap, Shield, Clock, Users } from "lucide-react";
 import { toast } from "react-hot-toast";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router-dom";
 
 const FREE_FEATURES = [
   { text: "1 Resume Audit / day", highlight: false },
@@ -35,7 +35,7 @@ const TRUST_ITEMS = [
 ];
 
 export default function Pricing() {
-  const router = useRouter();
+  const navigate = useNavigate();
   const [mounted, setMounted] = React.useState(false);
   const [isLoggedIn, setIsLoggedIn] = React.useState(false);
   const [isPremium, setIsPremium] = React.useState(false);
@@ -49,9 +49,9 @@ export default function Pricing() {
   const handlePlanClick = (planId: string) => {
     if (planId === "free") {
       if (isLoggedIn) {
-        router.push("/dashboard");
+        navigate("/dashboard");
       } else {
-        router.push("/register");
+        navigate("/register");
       }
     } else {
       toast("The Premium Pro tier is currently under development. Coming soon!", {

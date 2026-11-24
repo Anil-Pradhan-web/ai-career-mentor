@@ -4,3 +4,36 @@ services:
     env: docker
     rootDir: backend
     plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: REDIS_URL
+        sync: false
+      - key: LLM_PROVIDER
+        value: groq
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        value: nvidia/nemotron-3-super-120b-a12b:free
+      - key: OPENROUTER_EMBEDDING_MODEL
+        value: openai/text-embedding-3-small
+      - key: SENTRY_DSN
+        sync: false
+      - key: ENABLE_OBSERVABILITY
+        value: "true"
+      - key: CORS_ORIGINS
+        value: '["http://localhost:3000","http://localhost:5173","https://ai-career-mentor.vercel.app","https://ai-career-mentor-anil.vercel.app"]'
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: PROMETHEUS_METRICS_TOKEN
+        sync: false

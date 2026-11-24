@@ -20,30 +20,32 @@ def _call_agent_llm(
     response_model: Optional[Type[BaseModel]] = None,
     temperature: Optional[float] = None,
     max_tokens: Optional[int] = None,
+    provider: Optional[str] = None,
 ) -> Any:
     """
     Executes the LLM call using the per-agent model configuration from LLMConfigManager.
     
     Each agent gets its dedicated provider + model based on:
-    1. .env override (AGENT_<NAME>_PROVIDER / AGENT_<NAME>_MODEL)
-    2. Default profile from llm_config.py
-    3. Global fallback
+    1. Direct runtime override (provider argument)
+    2. .env override (AGENT_<NAME>_PROVIDER / AGENT_<NAME>_MODEL)
+    3. Default profile from llm_config.py
+    4. Global fallback
     """
     agent_config = LLMConfigManager.get_agent_config(agent_name)
-    provider = agent_config["provider"]
+    active_provider = provider or agent_config["provider"]
     model = agent_config["model"]
     temp = temperature if temperature is not None else agent_config["temperature"]
     fallback_chain = agent_config["fallback_chain"]
 
     logger.info(
-        f"[{agent_name}] Sending LLM request → provider={provider}, "
+        f"[{agent_name}] Sending LLM request → provider={active_provider}, "
         f"model={model}, temp={temp}"
     )
 
     result = registry.call_llm(
         system_prompt=system_prompt,
         user_content=user_content,
-        provider=provider,
+        provider=active_provider,
         model=model,
         response_model=response_model,
         temperature=temp,
@@ -56,7 +58,8 @@ def _call_agent_llm(
 def run_resume_analysis(
     system_prompt: str,
     user_content: str,
-    response_model: Type[BaseModel]
+    response_model: Type[BaseModel],
+    provider: Optional[str] = None,
 ) -> Any:
     """Executes Resume Analyzer LLM Agent."""
     return _call_agent_llm(
@@ -64,13 +67,15 @@ def run_resume_analysis(
         system_prompt=system_prompt,
         user_content=user_content,
         response_model=response_model,
+        provider=provider,
     )
 
 
 def run_market_agent(
     system_prompt: str,
     user_content: str,
-    response_model: Type[BaseModel]
+    response_model: Type[BaseModel],
+    provider: Optional[str] = None,
 ) -> Any:
     """Executes Market Trends Enrichment Agent."""
     return _call_agent_llm(
@@ -78,6 +83,7 @@ def run_market_agent(
         system_prompt=system_prompt,
         user_content=user_content,
         response_model=response_model,
+        provider=provider,
     )
 
 
@@ -85,7 +91,8 @@ def run_market_intelligence(
     system_prompt: str,
     user_content: str,
     response_model: Type[BaseModel],
-    temperature: float = 0.2
+    temperature: float = 0.2,
+    provider: Optional[str] = None,
 ) -> Any:
     """Executes Search-based Market Intelligence Summary Agent."""
     return _call_agent_llm(
@@ -94,6 +101,7 @@ def run_market_intelligence(
         user_content=user_content,
         response_model=response_model,
         temperature=temperature,
+        provider=provider,
     )
 
 

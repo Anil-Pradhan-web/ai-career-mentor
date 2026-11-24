@@ -3,12 +3,13 @@ import json
 import time
 from loguru import logger
 from typing import Optional
-from app.core.rate_limit import redis_client
+from app.core.config import settings
 
 CACHE_EXPIRY_SECONDS = 60 * 60 * 24 * 7  # 7 days
 
 # In-memory fallback cache for when Redis is offline or not configured
 _cache_fallback: dict[str, dict] = {}
+
 
 def _generate_key(prefix: str, *args) -> str:
     """Generate a unique SHA-256 hash key based on inputs."""
@@ -16,10 +17,16 @@ def _generate_key(prefix: str, *args) -> str:
     hash_obj = hashlib.sha256(raw.encode("utf-8"))
     return f"ai_cache:{prefix}:{hash_obj.hexdigest()}"
 
+
+def clear_cache_fallback() -> None:
+    """Clear in-memory fallback cache (primarily for tests)."""
+    _cache_fallback.clear()
+
+
 def get_cached_response(prefix: str, *args) -> Optional[dict]:
     """Retrieve cached AI response if it exists."""
-    from app.core.config import settings
-    
+    from app.core.rate_limit import redis_client
+
     # Always bypass cache in local DEBUG mode
     if settings.DEBUG:
         return None
@@ -33,8 +40,8 @@ def get_cached_response(prefix: str, *args) -> Optional[dict]:
                 logger.info(f"[cache] Redis HIT: {prefix} ({key[-8:]})")
                 return json.loads(val)
         except Exception as e:
-            logger.error(f"[cache] Redis GET error: {e}")
-            
+            logger.error(f"[cache] Redis GET error: {e}. Falling back to in-memory cache.")
+
     # Fallback to in-memory cache
     if key in _cache_fallback:
         entry = _cache_fallback[key]
@@ -43,32 +50,35 @@ def get_cached_response(prefix: str, *args) -> Optional[dict]:
             return entry["data"]
         else:
             # Clean up expired entry
-            del _cache_fallback[key]
-        
+            _cache_fallback.pop(key, None)
+
     return None
+
 
 def set_cached_response(prefix: str, response: dict, *args) -> None:
     """Save AI response to cache."""
-    from app.core.config import settings
-    
+    from app.core.rate_limit import redis_client
+
     # Never set cache in local DEBUG mode
     if settings.DEBUG:
         return
 
     key = _generate_key(prefix, *args)
+    redis_success = False
 
     if redis_client:
         try:
             redis_client.set(key, json.dumps(response), ex=CACHE_EXPIRY_SECONDS)
             logger.info(f"[cache] Redis SET: {prefix} ({key[-8:]})")
-            return
+            redis_success = True
         except Exception as e:
-            logger.error(f"[cache] Redis SET error: {e}")
-            
-    # Fallback to in-memory cache
-    expires_at = time.time() + CACHE_EXPIRY_SECONDS
-    _cache_fallback[key] = {
-        "data": response,
-        "expires_at": expires_at
-    }
-    logger.info(f"[cache] IN-MEMORY SET: {prefix} ({key[-8:]})")
+            logger.error(f"[cache] Redis SET error: {e}. Storing in in-memory cache fallback.")
+
+    if not redis_success:
+        # Fallback to in-memory cache
+        expires_at = time.time() + CACHE_EXPIRY_SECONDS
+        _cache_fallback[key] = {
+            "data": response,
+            "expires_at": expires_at,
+        }
+        logger.info(f"[cache] IN-MEMORY SET: {prefix} ({key[-8:]})")

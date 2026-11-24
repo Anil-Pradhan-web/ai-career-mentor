@@ -1,0 +1,128 @@
+import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { loginUser, registerUser, googleLogin as apiGoogleLogin } from "@/services/auth";
+
+export interface AuthUser {
+  name: string;
+  email: string;
+}
+
+interface AuthContextType {
+  user: AuthUser | null;
+  token: string | null;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  login: (email: string, password: string) => Promise<void>;
+  register: (name: string, email: string, password: string) => Promise<void>;
+  googleLogin: (credential: string) => Promise<void>;
+  logout: () => void;
+}
+
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    // Restore session on initial load
+    try {
+      const storedToken = localStorage.getItem("token");
+      const storedName = localStorage.getItem("userName");
+      const storedEmail = localStorage.getItem("userEmail");
+
+      const isValidToken = storedToken && storedToken !== "null" && storedToken !== "undefined";
+      if (isValidToken) {
+        setToken(storedToken);
+        const validName = storedName && storedName !== "null" && storedName !== "undefined" ? storedName : "";
+        const validEmail = storedEmail && storedEmail !== "null" && storedEmail !== "undefined" ? storedEmail : "";
+        if (validName || validEmail) {
+          setUser({
+            name: validName || "User",
+            email: validEmail || "",
+          });
+        }
+      } else {
+        localStorage.removeItem("token");
+      }
+    } catch (e) {
+      console.error("Failed to restore session from storage:", e);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const saveAuthSession = (data: { access_token: string; refresh_token?: string; name?: string; email?: string }) => {
+    if (data.access_token && data.access_token !== "null" && data.access_token !== "undefined") {
+      localStorage.setItem("token", data.access_token);
+      setToken(data.access_token);
+    }
+    if (data.refresh_token && data.refresh_token !== "null" && data.refresh_token !== "undefined") {
+      localStorage.setItem("refreshToken", data.refresh_token);
+    }
+    if (data.name && data.name !== "null" && data.name !== "undefined") {
+      localStorage.setItem("userName", data.name);
+    } else {
+      localStorage.removeItem("userName");
+    }
+    if (data.email && data.email !== "null" && data.email !== "undefined") {
+      localStorage.setItem("userEmail", data.email);
+    } else {
+      localStorage.removeItem("userEmail");
+    }
+
+    const safeName = data.name && data.name !== "null" && data.name !== "undefined" ? data.name : "User";
+    const safeEmail = data.email && data.email !== "null" && data.email !== "undefined" ? data.email : "";
+    setUser({ name: safeName, email: safeEmail });
+  };
+
+  const login = async (email: string, password: string) => {
+    const data = await loginUser(email, password);
+    saveAuthSession(data);
+  };
+
+  const register = async (name: string, email: string, password: string) => {
+    const data = await registerUser(name, email, password);
+    saveAuthSession(data);
+  };
+
+  const googleLogin = async (credential: string) => {
+    const data = await apiGoogleLogin(credential);
+    saveAuthSession(data);
+  };
+
+  const logout = () => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("refreshToken");
+    localStorage.removeItem("userName");
+    localStorage.removeItem("userEmail");
+    setToken(null);
+    setUser(null);
+    window.location.href = "/login";
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        isAuthenticated: !!token,
+        isLoading,
+        login,
+        register,
+        googleLogin,
+        logout,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error("useAuth must be used within an AuthProvider");
+  }
+  return context;
+};

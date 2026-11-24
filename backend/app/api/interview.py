@@ -1,110 +1,22 @@
-from fastapi import APIRouter, WebSocket, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
-
-from app.core.database import get_db
-from app.models.models import InterviewSession
-from app.api.deps import get_current_user
+"""
+Interview API — Backward compatibility shim re-exporting from app.modules.interview.
+"""
+from app.modules.interview.router import (
+    router,
+    websocket_endpoint,
+    get_interview_history,
+    get_interview_details,
+    delete_interview,
+)
+from app.modules.interview.models import InterviewSession
 from app.core.interview.websocket_manager import handle_websocket_connection
 
-router = APIRouter()
-
-
-@router.websocket("/ws/{session_id}")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    session_id: str,
-    role: str = "Software Engineer",
-    company: str = "A top tech company",
-    company_style: str | None = None,
-    company_tier: str | None = "other",
-    token: str | None = None,
-    type: str = "technical",
-    provider: str = Query("groq"),
-    role_level: str = Query("fresher"),
-    mode: str = Query("full_mock"),
-    topic_focus: str = Query("")
-):
-    """Establishes the WebSocket connection and delegates execution to core manager."""
-    await handle_websocket_connection(
-        websocket=websocket,
-        session_id=session_id,
-        role=role,
-        company=company,
-        company_style=company_style,
-        company_tier=company_tier,
-        token=token,
-        type=type,
-        provider=provider,
-        role_level=role_level,
-        mode=mode,
-        topic_focus=topic_focus
-    )
-
-
-@router.get("/history")
-def get_interview_history(
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """Fetch previous mock interviews for the user."""
-    interviews = db.query(InterviewSession).filter(
-        InterviewSession.user_id == current_user.id
-    ).order_by(InterviewSession.created_at.desc()).all()
-
-    return {
-        "history": [
-            {
-                "id": i.id,
-                "target_role": i.target_role,
-                "created_at": i.created_at.isoformat(),
-                "score": i.score,
-                "status": i.status
-            }
-            for i in interviews
-        ]
-    }
-
-
-@router.get("/{session_id}")
-def get_interview_details(
-    session_id: str,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """Fetch full details of a specific interview session including chat history."""
-    session = db.query(InterviewSession).filter(
-        InterviewSession.id == session_id,
-        InterviewSession.user_id == current_user.id
-    ).first()
-
-    if not session:
-        raise HTTPException(status_code=404, detail="Interview not found")
-
-    return {
-        "id": session.id,
-        "target_role": session.target_role,
-        "score": session.score,
-        "status": session.status,
-        "created_at": session.created_at.isoformat(),
-        "chat_history": session.chat_history or []
-    }
-
-
-@router.delete("/{session_id}")
-def delete_interview(
-    session_id: str,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """Delete a specific interview session."""
-    session = db.query(InterviewSession).filter(
-        InterviewSession.id == session_id,
-        InterviewSession.user_id == current_user.id
-    ).first()
-
-    if not session:
-        raise HTTPException(status_code=404, detail="Interview not found")
-
-    db.delete(session)
-    db.commit()
-    return {"message": "Interview deleted successfully"}
+__all__ = [
+    "router",
+    "InterviewSession",
+    "websocket_endpoint",
+    "get_interview_history",
+    "get_interview_details",
+    "delete_interview",
+    "handle_websocket_connection",
+]

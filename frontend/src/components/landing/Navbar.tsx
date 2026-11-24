@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Menu, X, ArrowRight } from "lucide-react";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 
 const navLinks = [
   { label: "Features", href: "#features" },
@@ -31,7 +31,7 @@ export default function Navbar() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
         {/* Brand Logo & Name */}
         <Link
-          href="/"
+          to="/"
           className="flex items-center gap-2.5 text-decoration-none group shrink-0"
         >
           <img
@@ -64,7 +64,7 @@ export default function Navbar() {
         {/* Right CTA Actions */}
         <div className="flex items-center gap-2 sm:gap-3">
           {isAuthenticated ? (
-            <Link href="/dashboard" className="inline-flex">
+            <Link to="/dashboard" className="inline-flex">
               <button
                 id="navbar-dashboard-btn"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 shadow-md shadow-blue-500/20 border border-blue-400/30 transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0"
@@ -76,12 +76,12 @@ export default function Navbar() {
           ) : (
             <>
               <Link
-                href="/login"
+                to="/login"
                 className="hidden sm:inline-flex px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-300 hover:text-white hover:bg-white/[0.05] rounded-lg transition-colors"
               >
                 Sign In
               </Link>
-              <Link href="/register" className="inline-flex">
+              <Link to="/register" className="inline-flex">
                 <button
                   id="navbar-get-started-btn"
                   className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-blue-600 via-blue-500 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 shadow-md shadow-blue-500/20 border border-blue-400/30 transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0"
@@ -124,7 +124,7 @@ export default function Navbar() {
           <div className="pt-3 mt-1 border-t border-white/[0.06] flex flex-col gap-2">
             {isAuthenticated ? (
               <Link
-                href="/dashboard"
+                to="/dashboard"
                 onClick={() => setMenuOpen(false)}
                 className="w-full text-center px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 shadow-md shadow-blue-500/20"
               >
@@ -133,14 +133,14 @@ export default function Navbar() {
             ) : (
               <>
                 <Link
-                  href="/login"
+                  to="/login"
                   onClick={() => setMenuOpen(false)}
                   className="w-full text-center px-4 py-2 rounded-lg text-sm font-medium text-slate-300 hover:text-white hover:bg-white/[0.05]"
                 >
                   Sign In
                 </Link>
                 <Link
-                  href="/register"
+                  to="/register"
                   onClick={() => setMenuOpen(false)}
                   className="w-full text-center px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 shadow-md shadow-blue-500/20"
                 >

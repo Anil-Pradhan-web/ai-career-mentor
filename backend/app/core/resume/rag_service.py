@@ -74,7 +74,7 @@ class RAGService:
                 os.makedirs(db_path, exist_ok=True)
                 self.client = chromadb.PersistentClient(
                     path=db_path,
-                    settings=Settings(allow_reset=True)
+                    settings=Settings(allow_reset=True, anonymized_telemetry=False)
                 )
                 self.embedding_fn = OpenRouterEmbeddingFunction() if settings.OPENROUTER_API_KEY else None
                 self.collection = self.client.get_or_create_collection(
@@ -89,7 +89,7 @@ class RAGService:
                     os.makedirs(alt_path, exist_ok=True)
                     self.client = chromadb.PersistentClient(
                         path=alt_path,
-                        settings=Settings(allow_reset=True)
+                        settings=Settings(allow_reset=True, anonymized_telemetry=False)
                     )
                     self.embedding_fn = OpenRouterEmbeddingFunction() if settings.OPENROUTER_API_KEY else None
                     self.collection = self.client.get_or_create_collection(

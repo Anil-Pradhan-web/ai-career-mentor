@@ -10,7 +10,6 @@ from prometheus_client import Counter, Gauge, Histogram, REGISTRY
 
 from app.core.config import settings
 from app.core.rate_limit import redis_client
-from app.models.models import DailyAnalytics
 
 # ── Prometheus Custom Business Metrics ───────────────────────────────────────
 def _get_or_create_metric(metric_cls, name, documentation, *args, **kwargs):
@@ -406,35 +405,6 @@ def register_observability_sink() -> None:
 
 # Register sink automatically on import
 register_observability_sink()
-
-
-_migration_checked = False
-
-def verify_analytics_columns() -> None:
-    global _migration_checked
-    if _migration_checked:
-        return
-    _migration_checked = True
-    try:
-        from app.core.database import SessionLocal
-        from sqlalchemy import text, inspect
-        db = SessionLocal()
-        try:
-            inspector = inspect(db.bind)
-            if 'daily_analytics' in inspector.get_table_names():
-                columns = [col['name'] for col in inspector.get_columns('daily_analytics')]
-                for col_name in ['groq_cost', 'nvidia_cost', 'google_cost', 'openrouter_cost']:
-                    if col_name not in columns:
-                        logger.info(f"Database auto-migration: adding {col_name} to daily_analytics...")
-                        db.execute(text(f"ALTER TABLE daily_analytics ADD COLUMN {col_name} FLOAT DEFAULT 0.0"))
-                        db.commit()
-        finally:
-            db.close()
-    except Exception as e:
-        logger.error(f"Failed to auto-migrate database columns: {e}")
-
-# Run schema check on import
-verify_analytics_columns()
 
 
 def get_error_logs() -> List[Dict[str, Any]]:
