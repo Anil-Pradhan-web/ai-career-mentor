@@ -3,8 +3,8 @@ Unified Resilient AI Subsystem.
 
 Provides:
 - CircuitBreaker: 3-state failure tracking with fast-rejection and probe recovery.
-- UnifiedLLMClient: Persistent async client with Groq LPU primary and OpenRouter failover.
-- RemoteEmbeddingsClient: OpenRouter embeddings with deterministic offline fallback.
+- UnifiedLLMClient: Persistent async client with Groq LPU primary and Google Gemini failover.
+- RemoteEmbeddingsClient: Google Gemini embeddings with deterministic offline fallback.
 - VectorStore: ChromaDB collection wrapper with in-memory mock fallback.
 - get_ai_client: Singleton accessor for the unified client.
 """

@@ -45,14 +45,14 @@ Structure & Quality Rules:
    - Tips on pinning projects in their Featured section.
    - Instructions on skill endorsements and custom URL settings.
 
-4. demanding_skills & ats_keywords_to_inject: Align these strictly with the high-frequency market skills to help them rank in recruiter searches.
+4. demanding_skills & ats_keywords_to_inject: Provide 6 to 10 specific technical recruiter skills in demanding_skills and 5 to 8 searchable keywords in ats_keywords_to_inject grounded in the target role, candidate's verified tech skills, and market demand. Never return just 1 item.
 
 5. outreach_templates: Provide exactly 3 high-converting, personalized cold DM templates:
-   - Template 1 ("Recruiter"): Direct pitch to Technical Recruiters / Talent Acquisition.
+   - Template 1 ("Technical Recruiter"): Direct pitch to Technical Recruiters / Talent Acquisition referencing real stack & impact.
    - Template 2 ("Engineering Manager"): Problem-solving pitch directly to Engineering Leads focusing on architecture & business value.
-   - Template 3 ("Alumni / Referral"): Warm connection message to Alumni / Senior Engineers asking for advice & referral.
+   - Template 3 ("Alumni / Referral"): Warm connection message to Alumni / Senior Engineers asking for advice & referral. Use companies explicitly present in TOP HIRING COMPANIES if provided, otherwise use [Target Company] and [University] placeholders — NEVER invent random company names like Boeing.
 
-6. featured_post_draft: Provide a viral storytelling LinkedIn post draft showcasing their latest project/capstone using the Hook → Problem → Technical Architecture → Quantified Result → Call to Action framework.
+6. featured_post_draft: Provide a complete, publish-ready storytelling LinkedIn post draft (string, 120-200 words with clear paragraphs) showcasing their latest project/capstone using the Hook → Problem → Technical Architecture → Quantified Result (preserve exact metrics from candidate strengths; use [metric] placeholder if missing) → Call to Action framework.
 
 7. Output ONLY valid JSON — no markdown code blocks around the JSON itself, no explanations.
 
@@ -60,9 +60,9 @@ Required JSON schema:
 {
   "headlines": ["<headline option 1 with tech emojis>", "<headline option 2 with tech emojis>", "<headline option 3 with tech emojis>"],
   "about_section": "<full about section text incorporating tech emojis and markdown bullet points>",
-  "demanding_skills": ["<skill>"],
-  "ats_keywords_to_inject": ["<keyword>"],
-  "recruiter_search_trends": ["<trend>"],
+  "demanding_skills": ["<skill 1>", "<skill 2>", "<skill 3>", "<skill 4>", "<skill 5>", "<skill 6>"],
+  "ats_keywords_to_inject": ["<keyword 1>", "<keyword 2>", "<keyword 3>", "<keyword 4>", "<keyword 5>"],
+  "recruiter_search_trends": ["<trend 1>", "<trend 2>", "<trend 3>"],
   "profile_density_advice": "<specific advice string>",
   "certifications": ["<certification name>"],
   "outreach_templates": [
@@ -79,10 +79,10 @@ Required JSON schema:
     {
       "target": "Alumni / Referral",
       "subject": "Fellow alumni reaching out / Quick advice",
-      "message": "<polite warm connection message>"
+      "message": "<polite warm connection message using [University] and [Target Company] or real market employers>"
     }
   ],
-  "featured_post_draft": "<story-driven post draft announcing capstone project with GitHub & live demo placeholders>"
+  "featured_post_draft": "<complete multi-paragraph storytelling post draft with [GitHub Link] / [Demo Link] placeholders>"
 }
 """
 
@@ -175,6 +175,36 @@ def _get_fallback_linkedin_strategy(role: str, strengths: list[str], gaps: list[
     }
 
 
+def _merge_unique_skills(primary: list[str], market_skills: list, candidate_skills: list[str], limit: int = 10) -> list[str]:
+    """Combine LLM demanding skills with verified market and resume skills cleanly without duplicates."""
+    seen: set[str] = set()
+    merged: list[str] = []
+
+    def add_item(raw: Any):
+        clean = " ".join(str(raw or "").split()).strip()
+        if not clean:
+            return
+        low = clean.lower()
+        if low not in seen:
+            seen.add(low)
+            merged.append(clean)
+
+    for s in primary or []:
+        add_item(s)
+    for item in market_skills or []:
+        if isinstance(item, dict) and item.get("skill"):
+            add_item(item["skill"])
+        elif isinstance(item, str):
+            add_item(item)
+    if len(merged) < 6:
+        for s in candidate_skills or []:
+            add_item(s)
+            if len(merged) >= limit:
+                break
+
+    return merged[:limit]
+
+
 def run_linkedin_agent(
     role: str,
     resume_analysis: Optional[dict] = None,
@@ -191,6 +221,7 @@ def run_linkedin_agent(
     """
     strengths = (resume_analysis or {}).get("top_strengths", [])
     gaps = (resume_analysis or {}).get("skill_gaps", [])
+    candidate_tech_skills = (resume_analysis or {}).get("technical_skills", [])
     market_trend = (market_analysis or {}).get("market_trend", "Standard demand")
     top_companies = (market_analysis or {}).get("hiring_companies", [])
     top_skills = (market_analysis or {}).get("top_skills_freq", [])
@@ -198,6 +229,7 @@ def run_linkedin_agent(
     try:
         user_content = (
             f"TARGET ROLE: {role}\n\n"
+            f"VERIFIED CANDIDATE TECH SKILLS: {json.dumps(candidate_tech_skills[:16])}\n"
             f"CANDIDATE STRENGTHS: {json.dumps(strengths)}\n"
             f"CANDIDATE GAPS: {json.dumps(gaps)}\n"
             f"MARKET DEMAND CONTEXT: {market_trend}\n"
@@ -211,16 +243,41 @@ def run_linkedin_agent(
             system_prompt=_LINKEDIN_SYSTEM_PROMPT,
             user_content=user_content,
             response_model=LinkedInStrategyModel,
+            provider=provider,
         )
 
         if not result:
             logger.warning("LinkedIn agent returned no result from LLM. Using programmatic fallback.")
-            return _get_fallback_linkedin_strategy(role, strengths, gaps)
+            fallback = _get_fallback_linkedin_strategy(role, strengths, gaps)
+            fallback["demanding_skills"] = _merge_unique_skills(
+                fallback.get("demanding_skills", []), top_skills, candidate_tech_skills, limit=10
+            )
+            fallback["_is_fallback"] = True
+            return fallback
+
+        if hasattr(result, "model_dump"):
+            result = result.model_dump()
+
+        if isinstance(result, dict):
+            result["demanding_skills"] = _merge_unique_skills(
+                result.get("demanding_skills", []),
+                top_skills,
+                candidate_tech_skills,
+                limit=10,
+            )
+            if not result.get("featured_post_draft"):
+                fb = _get_fallback_linkedin_strategy(role, strengths, gaps)
+                result["featured_post_draft"] = fb["featured_post_draft"]
 
         return result
     except Exception as e:
         logger.warning(f"Error calling LinkedIn LLM agent: {e}. Using programmatic fallback.")
-        return _get_fallback_linkedin_strategy(role, strengths, gaps)
+        fallback = _get_fallback_linkedin_strategy(role, strengths, gaps)
+        fallback["demanding_skills"] = _merge_unique_skills(
+            fallback.get("demanding_skills", []), top_skills, candidate_tech_skills, limit=10
+        )
+        fallback["_is_fallback"] = True
+        return fallback
 
 
 def _resolve_linkedin_agent():
@@ -253,7 +310,7 @@ async def optimize_linkedin_profile(
     resume_hash = hashlib.sha256(json.dumps(resume_analysis, sort_keys=True).encode("utf-8")).hexdigest() if resume_analysis else "no_resume"
     market_hash = hashlib.sha256(json.dumps(market_analysis, sort_keys=True).encode("utf-8")).hexdigest() if market_analysis else "no_market"
 
-    cached = get_cached_response("linkedin_opt_v4", req.target_role, req.provider, resume_hash, market_hash)
+    cached = get_cached_response("linkedin_opt_v5", req.target_role, req.provider, resume_hash, market_hash)
     if cached:
         increment_usage(current_user.id, "linkedin")
         log_activity(db, current_user.id, f"Optimized LinkedIn for {req.target_role} (Cached)", "linkedin")
@@ -271,9 +328,14 @@ async def optimize_linkedin_profile(
         if "error" in result:
             raise HTTPException(status_code=500, detail=result["error"])
 
-        set_cached_response("linkedin_opt_v4", result, req.target_role, req.provider, resume_hash, market_hash)
-        increment_usage(current_user.id, "linkedin")
-        log_activity(db, current_user.id, f"Optimized LinkedIn for {req.target_role}", "linkedin")
+        is_fallback = bool(isinstance(result, dict) and result.pop("_is_fallback", False))
+        if is_fallback:
+            logger.warning("linkedin/optimize used programmatic fallback — skipping cache write and quota increment.")
+            log_activity(db, current_user.id, f"Optimized LinkedIn for {req.target_role} (Fallback)", "linkedin")
+        else:
+            set_cached_response("linkedin_opt_v5", result, req.target_role, req.provider, resume_hash, market_hash)
+            increment_usage(current_user.id, "linkedin")
+            log_activity(db, current_user.id, f"Optimized LinkedIn for {req.target_role}", "linkedin")
         return {"strategy": result, "cached": False}
 
     except HTTPException:

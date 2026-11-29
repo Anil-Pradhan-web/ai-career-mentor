@@ -130,7 +130,7 @@ async def test_llm_failover_stress():
     print("[2.1] Testing 100 concurrent requests during primary Groq 503 outage...", flush=True)
     client = UnifiedLLMClient(
         groq_api_key="gsk_stress_test_key",
-        openrouter_api_key="sk-or-stress_test_key",
+        google_api_key="AIza-stress_test_key",
     )
 
     groq_503 = httpx.Response(
@@ -138,13 +138,13 @@ async def test_llm_failover_stress():
         text="Groq Service Unavailable",
         request=httpx.Request("POST", client.GROQ_BASE_URL),
     )
-    openrouter_200 = httpx.Response(
+    google_200 = httpx.Response(
         status_code=200,
-        json={"choices": [{"message": {"content": "Resilient response from OpenRouter"}}]},
-        request=httpx.Request("POST", client.openrouter_url),
+        json={"choices": [{"message": {"content": "Resilient response from Google Gemini"}}]},
+        request=httpx.Request("POST", client.google_url),
     )
 
-    call_counts = {"groq": 0, "openrouter": 0}
+    call_counts = {"groq": 0, "google": 0}
     lock = asyncio.Lock()
 
     async def mock_post(url, *args, **kwargs):
@@ -153,9 +153,9 @@ async def test_llm_failover_stress():
             if "groq.com" in url_str:
                 call_counts["groq"] += 1
                 return groq_503
-            elif "openrouter.ai" in url_str:
-                call_counts["openrouter"] += 1
-                return openrouter_200
+            elif "generativelanguage.googleapis.com" in url_str:
+                call_counts["google"] += 1
+                return google_200
         raise ValueError(f"Unknown URL: {url_str}")
 
     with patch.object(httpx.AsyncClient, "post", side_effect=mock_post):
@@ -166,21 +166,21 @@ async def test_llm_failover_stress():
     successes = [r for r in responses if isinstance(r, str)]
 
     print(f"      Total: 100 | Successes: {len(successes)} | Dropped/Errors: {len(errors)}", flush=True)
-    print(f"      Groq Calls: {call_counts['groq']} | OpenRouter Calls: {call_counts['openrouter']}", flush=True)
-    print(f"      Groq Breaker State: {client.groq_breaker.state} | OpenRouter Breaker State: {client.openrouter_breaker.state}", flush=True)
+    print(f"      Groq Calls: {call_counts['groq']} | Google Calls: {call_counts['google']}", flush=True)
+    print(f"      Groq Breaker State: {client.groq_breaker.state} | Google Breaker State: {client.google_breaker.state}", flush=True)
 
     assert len(successes) == 100, f"Expected 100 successes (ZERO dropped requests), got {len(successes)}"
     assert len(errors) == 0, f"Expected 0 errors, got {len(errors)}"
-    assert all(r == "Resilient response from OpenRouter" for r in successes)
+    assert all(r == "Resilient response from Google Gemini" for r in successes)
     assert client.groq_breaker.state == CircuitState.OPEN, "Groq breaker must be OPEN after repeated failures"
-    assert client.openrouter_breaker.state == CircuitState.CLOSED, "OpenRouter breaker must remain CLOSED"
+    assert client.google_breaker.state == CircuitState.CLOSED, "Google breaker must remain CLOSED"
     print("      [PASS] Zero dropped requests achieved under full primary provider outage.", flush=True)
 
     # 2.2 Simulated 429 Rate Limit Bursts (50 concurrent requests)
     print("[2.2] Testing 50 concurrent requests under simulated Groq 429 burst...", flush=True)
     client2 = UnifiedLLMClient(
         groq_api_key="gsk_stress_test_key_429",
-        openrouter_api_key="sk-or-stress_test_key_429",
+        google_api_key="AIza-stress_test_key_429",
     )
     groq_429 = httpx.Response(
         status_code=429,
@@ -191,7 +191,7 @@ async def test_llm_failover_stress():
     async def mock_post_429(url, *args, **kwargs):
         if "groq.com" in str(url):
             return groq_429
-        return openrouter_200
+        return google_200
 
     with patch.object(httpx.AsyncClient, "post", side_effect=mock_post_429):
         tasks = [client2.chat_completion([{"role": "user", "content": f"Burst {i}"}]) for i in range(50)]
@@ -199,19 +199,19 @@ async def test_llm_failover_stress():
 
     successes2 = [r for r in responses2 if isinstance(r, str)]
     assert len(successes2) == 50, f"Expected 50/50 successes under 429 burst, got {len(successes2)}"
-    print(f"      [PASS] 50/50 requests successfully recovered via OpenRouter on 429 burst.", flush=True)
+    print(f"      [PASS] 50/50 requests successfully recovered via Google Gemini on 429 burst.", flush=True)
 
     # 2.3 Simulated Timeout Burst (50 concurrent requests)
     print("[2.3] Testing 50 concurrent requests under simulated Groq ReadTimeout...", flush=True)
     client3 = UnifiedLLMClient(
         groq_api_key="gsk_stress_test_key_timeout",
-        openrouter_api_key="sk-or-stress_test_key_timeout",
+        google_api_key="AIza-stress_test_key_timeout",
     )
 
     async def mock_post_timeout(url, *args, **kwargs):
         if "groq.com" in str(url):
             raise httpx.ReadTimeout("Groq read timed out", request=httpx.Request("POST", client3.GROQ_BASE_URL))
-        return openrouter_200
+        return google_200
 
     with patch.object(httpx.AsyncClient, "post", side_effect=mock_post_timeout):
         tasks = [client3.chat_completion([{"role": "user", "content": f"Timeout {i}"}]) for i in range(50)]
@@ -219,13 +219,13 @@ async def test_llm_failover_stress():
 
     successes3 = [r for r in responses3 if isinstance(r, str)]
     assert len(successes3) == 50, f"Expected 50/50 successes under timeout burst, got {len(successes3)}"
-    print(f"      [PASS] 50/50 requests successfully recovered via OpenRouter on timeouts.", flush=True)
+    print(f"      [PASS] 50/50 requests successfully recovered via Google Gemini on timeouts.", flush=True)
 
     # 2.4 Streaming SSE Failover under Primary Outage
     print("[2.4] Testing Streaming SSE Failover under Primary 500 Outage...", flush=True)
     client4 = UnifiedLLMClient(
         groq_api_key="gsk_streaming_key",
-        openrouter_api_key="sk-or-streaming_key",
+        google_api_key="AIza-streaming_key",
     )
 
     class FailingGroqStreamResponse:
@@ -234,7 +234,7 @@ async def test_llm_failover_stress():
         async def __aexit__(self, *args): pass
         async def aread(self): return b"Internal Server Error"
 
-    class WorkingOpenRouterStreamResponse:
+    class WorkingGoogleStreamResponse:
         status_code = 200
         async def __aenter__(self): return self
         async def __aexit__(self, *args): pass
@@ -246,7 +246,7 @@ async def test_llm_failover_stress():
     def mock_stream(method, url, *args, **kwargs):
         if "groq.com" in str(url):
             return FailingGroqStreamResponse()
-        return WorkingOpenRouterStreamResponse()
+        return WorkingGoogleStreamResponse()
 
     with patch.object(httpx.AsyncClient, "stream", side_effect=mock_stream):
         tokens = []

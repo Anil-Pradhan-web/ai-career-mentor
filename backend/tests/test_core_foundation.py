@@ -33,10 +33,15 @@ class TestSettings:
         assert isinstance(settings, Settings)
         assert isinstance(settings.APP_ENV, str)
         assert isinstance(settings.CORS_ORIGINS, list)
-        assert isinstance(settings.DAILY_LIMIT_INTERVIEW, int)
-        assert isinstance(settings.DAILY_LIMIT_RESUME, int)
-        assert isinstance(settings.GAP_BLOCK_DAYS_INTERVIEW, int)
-        assert isinstance(settings.GAP_BLOCK_DAYS_ROADMAP, int)
+        assert settings.DAILY_LIMIT_INTERVIEW == 1
+        assert settings.DAILY_LIMIT_RESUME == 1
+        assert settings.DAILY_LIMIT_ROADMAP == 1
+        assert settings.DAILY_LIMIT_LINKEDIN == 1
+        assert settings.DAILY_LIMIT_MARKET == 1
+        assert settings.GAP_BLOCK_DAYS_INTERVIEW == 7
+        assert settings.GAP_BLOCK_DAYS_ROADMAP == 5
+        assert settings.GAP_BLOCK_DAYS_RESUME == 5
+        assert settings.GAP_BLOCK_DAYS_LINKEDIN == 0
         assert hasattr(settings, "REDIS_URL")
 
     def test_settings_lru_cache_behavior(self):
@@ -103,15 +108,15 @@ class TestSettings:
             APP_ENV="test",
             DATABASE_URL="sqlite:///:memory:",
             GROQ_API_KEY="test-groq-key",
-            OPENROUTER_API_KEY="test-openrouter-key",
+            GOOGLE_API_KEY="test-google-key",
         )
         assert settings.is_configured is True
 
         groq_cfg = settings.get_llm_config("groq")
         assert groq_cfg["config_list"][0]["api_key"] == "test-groq-key"
 
-        openrouter_cfg = settings.get_llm_config("openrouter")
-        assert openrouter_cfg["config_list"][0]["api_key"] == "test-openrouter-key"
+        google_cfg = settings.get_llm_config("google")
+        assert google_cfg["config_list"][0]["api_key"] == "test-google-key"
 
 
 # ==============================================================================
@@ -211,6 +216,67 @@ class TestCacheAndRateLimitFallback:
                 assert count == 1
                 assert rate_limit_module.get_usage(user_id, feature) == 1
 
+    def test_feature_quotas_and_multi_day_cooldowns(self):
+        rate_limit_module.reset_in_memory_fallbacks()
+        with patch.object(rate_limit_module, "settings") as mock_settings:
+            mock_settings.DEBUG = False
+            with patch.object(rate_limit_module, "redis_client", None):
+                assert rate_limit_module.DAILY_LIMITS == {
+                    "interview": 1,
+                    "resume": 1,
+                    "roadmap": 1,
+                    "linkedin": 1,
+                    "market": 1,
+                }
+                assert rate_limit_module.GAP_BLOCK_DAYS == {
+                    "interview": 7,
+                    "roadmap": 5,
+                    "resume": 5,
+                }
+
+                user_id = "quota_policy_user"
+
+                # Resume & Roadmap: 1 run -> 5-day cooldown block
+                for feature in ("resume", "roadmap"):
+                    rate_limit_module.increment_usage(user_id, feature)
+                    assert rate_limit_module.is_gap_blocked(user_id, feature) is True
+                    rem = rate_limit_module.get_gap_block_remaining_seconds(user_id, feature)
+                    assert rem is not None and rem > 4 * 86400
+                    with pytest.raises(HTTPException) as exc:
+                        rate_limit_module.check_daily_limit(user_id, feature)
+                    assert exc.value.status_code == 429
+                    assert "5 days" in exc.value.detail
+
+                # Interview: 1 run -> 7-day cooldown block
+                rate_limit_module.increment_usage(user_id, "interview")
+                assert rate_limit_module.is_gap_blocked(user_id, "interview") is True
+                rem_iv = rate_limit_module.get_gap_block_remaining_seconds(user_id, "interview")
+                assert rem_iv is not None and rem_iv > 6 * 86400
+                with pytest.raises(HTTPException) as exc_iv:
+                    rate_limit_module.check_daily_limit(user_id, "interview")
+                assert exc_iv.value.status_code == 429
+                assert "7 days" in exc_iv.value.detail
+
+                # Market & LinkedIn: 1 run/day only (no multi-day gap block)
+                for feature in ("market", "linkedin"):
+                    rate_limit_module.increment_usage(user_id, feature)
+                    assert rate_limit_module.is_gap_blocked(user_id, feature) is False
+                    assert rate_limit_module.get_gap_block_remaining_seconds(user_id, feature) is None
+                    with pytest.raises(HTTPException) as exc_daily:
+                        rate_limit_module.check_daily_limit(user_id, feature)
+                    assert exc_daily.value.status_code == 429
+                    assert "1 use/day" in exc_daily.value.detail
+
+    def test_zero_day_gap_block_never_blocks(self):
+        rate_limit_module.reset_in_memory_fallbacks()
+        with patch.object(rate_limit_module, "settings") as mock_settings:
+            mock_settings.DEBUG = False
+            with patch.object(rate_limit_module, "redis_client", None):
+                with patch.dict(rate_limit_module.GAP_BLOCK_DAYS, {"linkedin": 0}):
+                    rate_limit_module.increment_usage("zero_gap_user", "linkedin")
+                    assert rate_limit_module.is_gap_blocked("zero_gap_user", "linkedin") is False
+                    assert rate_limit_module.get_gap_block_remaining_seconds("zero_gap_user", "linkedin") is None
+
 
 # ==============================================================================
 # 4. Canonical Shared Dependencies Tests
@@ -304,3 +370,57 @@ class TestAlembicMigration:
                     mock_inspect.return_value = mock_insp
                     mig_module.downgrade()
                     assert mock_drop_column.call_count == 5
+
+
+# ==============================================================================
+# 6. BUG-001 Regression Tests: CORS on 500 & SQLite Stub Recovery
+# ==============================================================================
+class TestBug001CorsAndSqliteSafeguards:
+    def test_cors_headers_preserved_on_unhandled_500(self):
+        from fastapi.testclient import TestClient
+        from app.main import create_app
+
+        test_app = create_app()
+        client = TestClient(test_app, raise_server_exceptions=False)
+
+        with patch("app.modules.auth.router.service.register_user", side_effect=RuntimeError("Simulated DB crash")):
+            response = client.post(
+                "/auth/register",
+                json={"name": "Test User", "email": "err@example.com", "password": "Password123!"},
+                headers={"Origin": "http://localhost:3000"},
+            )
+
+        assert response.status_code == 500
+        assert response.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
+    def test_ensure_sqlite_db_ready_recovers_truncated_stub(self, tmp_path):
+        from app.main import ensure_sqlite_db_ready
+
+        db_file = tmp_path / "stub_dev.db"
+        db_file.write_bytes(b"\r\n")
+        db_url = f"sqlite:///{db_file.as_posix()}"
+        stub_engine = create_engine(db_url, connect_args={"check_same_thread": False})
+
+        try:
+            ensure_sqlite_db_ready(db_url, stub_engine, app_env="development")
+            assert db_file.exists()
+            assert db_file.read_bytes()[:16] == b"SQLite format 3\x00"
+            assert inspect(stub_engine).has_table("users")
+        finally:
+            stub_engine.dispose()
+
+    def test_ensure_sqlite_db_ready_refuses_corrupt_nonempty_db(self, tmp_path):
+        from app.main import ensure_sqlite_db_ready
+
+        db_file = tmp_path / "corrupt_big.db"
+        db_file.write_bytes(b"NOT_SQLITE" * 25)
+        db_url = f"sqlite:///{db_file.as_posix()}"
+        corrupt_engine = create_engine(db_url, connect_args={"check_same_thread": False})
+
+        try:
+            with pytest.raises(RuntimeError, match="corrupted"):
+                ensure_sqlite_db_ready(db_url, corrupt_engine, app_env="development")
+            assert db_file.exists()
+        finally:
+            corrupt_engine.dispose()
+

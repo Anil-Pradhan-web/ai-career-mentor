@@ -162,7 +162,7 @@ async def generate_roadmap(
         resume_hash = hashlib.sha256(json.dumps(resume_analysis, sort_keys=True).encode("utf-8")).hexdigest() if resume_analysis else "no_resume"
 
         gaps_key = "-".join(sorted(skill_gaps))
-        cached_weeks_dicts = get_cached_response("roadmap_v4", target_role, gaps_key, body.provider, req_exp_level, req_style, resume_hash)
+        cached_weeks_dicts = get_cached_response("roadmap_v7", target_role, gaps_key, body.provider, req_exp_level, req_style, resume_hash)
         if cached_weeks_dicts:
             weeks_objs = [RoadmapWeek(**w) for w in cached_weeks_dicts]
             steps_data = []
@@ -194,14 +194,17 @@ async def generate_roadmap(
             target_role=target_role,
             skill_gaps=skill_gaps,
             market_trend="Stable",
+            provider=body.provider,
             resume_analysis=resume_analysis,
             experience_level=req_exp_level,
             learning_style=req_style,
         )
 
+        used_fallback = False
         if not structure:
             logger.warning("roadmap: structure empty, using programmatic fallback")
             weeks = _generate_fallback_roadmap(target_role, skill_gaps)
+            used_fallback = True
         else:
             has_details = any(w.get("mini_project") and len(str(w.get("mini_project"))) > 15 for w in structure)
             if has_details:
@@ -212,8 +215,8 @@ async def generate_roadmap(
 
                 details_runner = _resolve_runner_details_batch()
                 batch_results = await asyncio.gather(
-                    asyncio.to_thread(details_runner, chunk_1, target_role, None),
-                    asyncio.to_thread(details_runner, chunk_2, target_role, None),
+                    asyncio.to_thread(details_runner, chunk_1, target_role, body.provider),
+                    asyncio.to_thread(details_runner, chunk_2, target_role, body.provider),
                 )
 
                 raw_weeks = []
@@ -221,24 +224,32 @@ async def generate_roadmap(
                     raw_weeks.extend(batch)
 
             try:
-                weeks = _build_validated_weeks(json.dumps(raw_weeks))
+                weeks = _build_validated_weeks(
+                    json.dumps(raw_weeks),
+                    target_role=target_role,
+                    skill_gaps=skill_gaps,
+                )
                 weeks, _repaired = _validate_skill_gap_coverage(weeks, skill_gaps)
             except (ValueError, Exception) as parse_err:
                 logger.warning(f"roadmap: batch parse failed ({parse_err}), attempting repair via fallback")
                 repair_runner = _resolve_runner_structure()
                 repair_structure = await asyncio.to_thread(
-                    repair_runner, target_role=target_role, skill_gaps=skill_gaps
+                    repair_runner, target_role=target_role, skill_gaps=skill_gaps, provider=body.provider
                 )
                 if repair_structure:
-                    weeks = [_normalise_week(w, i) for i, w in enumerate(repair_structure[:8])]
-                    while len(weeks) < 8:
-                        last = weeks[-1].copy() if weeks else {}
-                        last["week"] = len(weeks) + 1
-                        last["topic"] = f"Advanced Capstone — {target_role}"
-                        last["mini_project"] = "Build and deploy a production-grade component."
-                        weeks.append(last)
+                    try:
+                        weeks = _build_validated_weeks(
+                            json.dumps(repair_structure[:8]),
+                            target_role=target_role,
+                            skill_gaps=skill_gaps,
+                        )
+                        weeks, _repaired = _validate_skill_gap_coverage(weeks, skill_gaps)
+                    except Exception:
+                        weeks = _generate_fallback_roadmap(target_role, skill_gaps)
+                        used_fallback = True
                 else:
                     weeks = _generate_fallback_roadmap(target_role, skill_gaps)
+                    used_fallback = True
 
         logger.info(f"roadmap/generate: built {len(weeks)}-week roadmap for '{target_role}'. Enriching resources...")
 
@@ -263,15 +274,25 @@ async def generate_roadmap(
         except Exception as db_err:
             logger.error(f"Failed to save roadmap to DB for user {current_user.id}: {db_err}")
 
-        set_cached_response("roadmap_v4", [w.model_dump() for w in weeks_objs], target_role, gaps_key, body.provider, req_exp_level, req_style, resume_hash)
-        await asyncio.to_thread(
-            log_activity,
-            db,
-            current_user.id,
-            f"Generated Roadmap for {target_role}",
-            "roadmap"
-        )
-        increment_usage(current_user.id, "roadmap")
+        if used_fallback:
+            logger.warning("roadmap/generate used programmatic fallback — skipping cache write and quota increment.")
+            await asyncio.to_thread(
+                log_activity,
+                db,
+                current_user.id,
+                f"Generated Roadmap for {target_role} (Fallback)",
+                "roadmap"
+            )
+        else:
+            set_cached_response("roadmap_v7", [w.model_dump() for w in weeks_objs], target_role, gaps_key, body.provider, req_exp_level, req_style, resume_hash)
+            await asyncio.to_thread(
+                log_activity,
+                db,
+                current_user.id,
+                f"Generated Roadmap for {target_role}",
+                "roadmap"
+            )
+            increment_usage(current_user.id, "roadmap")
 
         return RoadmapResponse(id=roadmap_id, target_role=target_role, weeks=weeks_objs)
     except HTTPException:

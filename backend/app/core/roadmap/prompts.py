@@ -13,24 +13,33 @@ for the candidate's target role covering core foundations, real-world practical 
 and a portfolio capstone.
 
 Rules:
-- The "topic" field value MUST be short, clean, and punchy (typically 3 to 6 words). It must NOT be a long descriptive sentence.
+- The "topic" field value MUST be specific, crisp, and practical (4 to 8 words), never vague like "Learn Backend".
 - SKILL GAP COVERAGE (HIGHEST PRIORITY): The user provides an explicit list of skill gaps. EVERY skill gap in that list MUST be addressed by at least one week, and each week's "skill_gap_addressed" field MUST be copied VERBATIM from that list.
-- EVERY single week MUST be directly relevant to the target role.
+- EVERY single week MUST be directly relevant to the target role and respect skills the candidate already knows.
 - mini_project: A concise, actionable build task relevant to the week's topic.
 - success_criteria: A single measurable sentence.
 - why_it_matters: A concise sentence explaining real-world industry value.
+- Search query hints per week (short, specific phrases used directly for search links):
+  - youtube_query: Descriptive YouTube search query anchored on the week's title (e.g., "<week topic> architecture tutorial").
+  - article_query: Google query combining the week's topic with key sub-concepts and "official documentation guide" so top docs/articles appear first.
+  - github_keywords: ONLY 2 to 4 core technical keywords for GitHub repo search (no filler words like "learn" or "building", e.g., "fastapi microservices jwt").
+  - practice_query: Topic and key concepts for a focused 10-question interview MCQ practice check.
 - Output ONLY valid JSON array of exactly 8 objects — no markdown fences, no explanation text.
 
 Required JSON schema:
 [
   {
     "week": <int 1-8>,
-    "topic": "<short punchy technical topic keyword>",
+    "topic": "<specific technical topic title>",
     "skill_gap_addressed": "<exact skill gap copied verbatim>",
     "estimated_hours": <int 8-16>,
     "mini_project": "<concise actionable hands-on build task>",
     "success_criteria": "<measurable completion sentence>",
-    "why_it_matters": "<career value sentence>"
+    "why_it_matters": "<career value sentence>",
+    "youtube_query": "<concise YouTube tutorial query>",
+    "article_query": "<topic + key subtopics + official documentation guide>",
+    "github_keywords": "<2-4 core technology keywords>",
+    "practice_query": "<topic + core concepts for MCQ practice>"
   }
 ]
 """

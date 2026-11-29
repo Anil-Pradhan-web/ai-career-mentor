@@ -49,7 +49,7 @@ def get_admin_metrics_data(db: Session) -> Dict[str, Any]:
 
     # 2. Sliding window latencies
     latencies = {}
-    for p in ["groq", "openrouter"]:
+    for p in ["groq", "google"]:
         if redis_client:
             try:
                 lats = redis_client.lrange(f"metrics:latency:{p}", 0, 49)
@@ -76,12 +76,12 @@ def get_admin_metrics_data(db: Session) -> Dict[str, Any]:
     # 6. Fetch all-time total LLM costs
     total_costs = db.query(
         func.sum(DailyAnalytics.groq_cost),
-        func.sum(DailyAnalytics.openrouter_cost),
+        func.sum(DailyAnalytics.google_cost),
     ).first()
 
     db_groq_cost = float(total_costs[0] or 0.0) if total_costs else 0.0
-    db_openrouter_cost = float(total_costs[1] or 0.0) if total_costs else 0.0
-    all_time_cost = round(db_groq_cost + db_openrouter_cost, 4)
+    db_google_cost = float(total_costs[1] or 0.0) if total_costs else 0.0
+    all_time_cost = round(db_groq_cost + db_google_cost, 4)
 
     # Format chart data
     chart_data = []
@@ -94,7 +94,7 @@ def get_admin_metrics_data(db: Session) -> Dict[str, Any]:
             "fallbacks": h.fallback_count,
             "errors": h.error_count,
             "groq_cost": round(getattr(h, "groq_cost", 0.0) or 0.0, 4),
-            "openrouter_cost": round(getattr(h, "openrouter_cost", 0.0) or 0.0, 4),
+            "google_cost": round(getattr(h, "google_cost", 0.0) or 0.0, 4),
         })
 
     active_websockets_count = (
@@ -131,7 +131,7 @@ def get_admin_metrics_data(db: Session) -> Dict[str, Any]:
             "linkedin": total_linkedin,
             "market": total_market,
             "groq_cost": round(db_groq_cost, 4),
-            "openrouter_cost": round(db_openrouter_cost, 4),
+            "google_cost": round(db_google_cost, 4),
             "all_time_cost": all_time_cost,
         },
     }

@@ -27,7 +27,7 @@ os.environ["BYPASS_KEY_CHECK"] = "true"
 os.environ["TESTING"] = "true"
 os.environ["ENABLE_OBSERVABILITY"] = "false"
 os.environ["GROQ_API_KEY"] = "mock-groq-key"
-os.environ["OPENROUTER_API_KEY"] = "mock-openrouter-key"
+os.environ["GOOGLE_API_KEY"] = "mock-google-key"
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
@@ -42,13 +42,10 @@ test_engine = create_engine(
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
 
-# Patch app.core.database and rag_engine BEFORE importing main/app
+# Patch app.core.database BEFORE importing main/app
 import app.core.database
 app.core.database.engine = test_engine
 app.core.database.SessionLocal = TestingSessionLocal
-
-from app.core.resume.rag_service import rag_engine
-rag_engine.auto_seed = MagicMock()
 
 # Disable SlowAPI IP rate limiting in test suite to avoid false-positive 429s
 from app.core.limiter import limiter
@@ -60,7 +57,7 @@ from app.models.models import User, Resume, CareerRoadmap, MarketAnalysis, Inter
 from app.core.config import settings
 
 settings.SENTRY_DSN = ""
-settings.OPENROUTER_API_KEY = ""
+settings.GOOGLE_API_KEY = ""
 settings.GROQ_API_KEY = ""
 settings.ADMIN_EMAIL = "admin@example.com"
 
@@ -78,8 +75,6 @@ def clean_db_session(monkeypatch):
     """
     Ensure every test runs with a clean database and reset in-memory fallbacks.
     """
-    # Keep auto_seed mocked permanently in all test runs
-    monkeypatch.setattr("app.core.resume.rag_service.rag_engine.auto_seed", MagicMock())
     monkeypatch.setattr("app.core.database.SessionLocal", TestingSessionLocal)
     monkeypatch.setattr("app.core.database.engine", test_engine)
     monkeypatch.setattr("app.core.rate_limit.redis_client", None)

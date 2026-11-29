@@ -18,93 +18,123 @@ const ROLE_LEVELS = [
 
 const MODES = [
     {
-        id: "quick_drill",
-        title: "Quick Drill",
-        badge: "⚡ 10 mins",
-        desc: "3–4 high-signal technical questions for rapid warmup and instant assessment.",
-    },
-    {
         id: "full_mock",
         title: "Full Realistic Mock",
-        badge: "🎯 25 mins",
-        desc: "6 authentic rounds tailored to your target company and resume background.",
+        badge: "🎯 6 Rounds · ~25 mins",
+        desc: "Complete 6-round hiring loop calibrated to your target company, domain, seniority, and resume.",
     },
     {
         id: "topic_drill",
         title: "Topic Focus Drill",
-        badge: "🧠 Deep Dive",
-        desc: "Specialized practice on DSA, System Design, or Behavioral STAR frameworks.",
+        badge: "🧠 5 Escalating Steps",
+        desc: "Progressive 5-round mastery locked onto Problem Solving, System Design, Behavioral, or Resume.",
     },
 ] as const;
 
 const TOPIC_OPTIONS = [
-    { id: "dsa", label: "DSA & Coding", icon: Code2 },
-    { id: "system_design", label: "System Design (HLD/LLD)", icon: Cpu },
-    { id: "behavioral", label: "Behavioral & STAR", icon: Users },
-    { id: "resume_deep_dive", label: "Resume Projects", icon: FileText },
+    { id: "dsa", label: "Problem Solving & Coding", icon: Code2 },
+    { id: "system_design", label: "System Design (HLD & LLD)", icon: Cpu },
+    { id: "behavioral", label: "Behavioral & Leadership", icon: Users },
+    { id: "resume_deep_dive", label: "Resume Project Grilling", icon: FileText },
 ] as const;
 
-function getPhaseSteps(mode: string, topicFocus: string, type: string) {
-    if (type === "behavioral") {
-        return [
-            { num: 1, title: "Background & Philosophy", desc: "Core values & career background" },
-            { num: 2, title: "Ownership & Execution", desc: "High-impact project deep dive (STAR)" },
-            { num: 3, title: "Conflict & Teamwork", desc: "Disagreements & stakeholder alignment" },
-            { num: 4, title: "Navigating Ambiguity", desc: "Pivoting under incomplete requirements" },
-            { num: 5, title: "Failure & Resilience", desc: "Outage/post-mortem accountability" },
-            { num: 6, title: "Culture & Leadership", desc: "Mentorship & long-term vision" },
-        ];
+function getFrontendRoleCategory(role: string): string {
+    const r = (role || "").toLowerCase();
+    if (["machine learning", "deep learning", "generative ai", "llm", "data scientist", "data analyst", "computer vision", "nlp", "ai"].some(k => r.includes(k))) {
+        return "data_ai";
     }
-    if (mode === "quick_drill") {
-        return [
-            { num: 1, title: "Background & Architecture", desc: "Past systems & core stack" },
-            { num: 2, title: "Fundamentals & Trade-offs", desc: "Domain depth & algorithmic choices" },
-            { num: 3, title: "High-Scale Bottlenecks", desc: "Real-world throughput & data scaling" },
-            { num: 4, title: "Operational Resiliency", desc: "Fault tolerance & incident response" },
-        ];
+    if (["devops", "sre", "cloud", "mlops", "platform", "infrastructure"].some(k => r.includes(k))) {
+        return "infra_cloud";
     }
+    if (["security", "cyber"].some(k => r.includes(k))) {
+        return "security";
+    }
+    if (["product manager", "ui/ux", "designer"].some(k => r.includes(k))) {
+        return "product_design";
+    }
+    if (["game", "ar/vr", "graphics"].some(k => r.includes(k))) {
+        return "gaming";
+    }
+    return "swe";
+}
+
+function getPhaseSteps(mode: string, topicFocus: string, type: string, role = "", roleLevel = "fresher") {
+    const category = getFrontendRoleCategory(role);
+    const isJunior = roleLevel === "intern" || roleLevel === "fresher";
+
     if (mode === "topic_drill") {
         if (topicFocus === "dsa") {
             return [
-                { num: 1, title: "Complexity & Data Structures", desc: "Time/space guarantees & memory layout" },
-                { num: 2, title: "Advanced Traversal & Logic", desc: "Trees, graphs, dynamic programming" },
-                { num: 3, title: "Scale & Edge Cases", desc: "Extreme inputs, overflow, race conditions" },
-                { num: 4, title: "Optimal Space/Time Refactor", desc: "Cache locality & micro-optimizations" },
+                { num: 1, title: "Clarification & Intuition", desc: category === "data_ai" ? "Data constraints & baseline logic" : "Edge cases & brute-force approach" },
+                { num: 2, title: "Optimal Implementation", desc: category === "data_ai" ? "SQL/Python & modeling transformation" : "Clean code & data structures" },
+                { num: 3, title: "Complexity & Correctness", desc: "Time/space bounds & trace dry-run" },
+                { num: 4, title: "Scale & Memory Limits", desc: "Huge inputs, streaming & bottlenecks" },
+                { num: 5, title: "Trade-Offs & Variants", desc: "Follow-up constraints & refactoring" },
             ];
         }
         if (topicFocus === "system_design") {
             return [
-                { num: 1, title: "SLA & Latency Scoping", desc: "Functional requirements & back-of-envelope math" },
-                { num: 2, title: "High-Level Architecture", desc: "API boundaries & data schema" },
-                { num: 3, title: "Sharding & Caching", desc: "Partition keys, replication & consistency" },
-                { num: 4, title: "Resiliency & Failover", desc: "Circuit breakers & disaster recovery" },
+                { num: 1, title: "Requirements & SLA Math", desc: "Functional scope, QPS & sizing" },
+                { num: 2, title: "APIs & Core Data Model", desc: "Interfaces, schema & storage pick" },
+                { num: 3, title: "Sharding, Caching & Queues", desc: "Partition keys & async workflows" },
+                { num: 4, title: "Fault Tolerance & Failover", desc: "Replication, backpressure & recovery" },
+                { num: 5, title: "Observability & 10x Scale", desc: "SLOs, alerts & evolving bottlenecks" },
             ];
         }
         if (topicFocus === "behavioral") {
             return [
-                { num: 1, title: "Ownership & Initiative", desc: "Driving critical milestones" },
-                { num: 2, title: "Technical Disagreements", desc: "Resolution with data & empathy" },
-                { num: 3, title: "Ambiguity & Tight Deadlines", desc: "Prioritizing under pressure" },
-                { num: 4, title: "Post-Mortems & Learning", desc: "Turning mistakes into team wins" },
+                { num: 1, title: "Ownership & Execution", desc: "Driving high-stakes milestones (STAR)" },
+                { num: 2, title: "Disagreement & Alignment", desc: "Resolving conflict with data & empathy" },
+                { num: 3, title: "Ambiguity & Trade-Offs", desc: "Scoping fast when requirements shift" },
+                { num: 4, title: "Failure & Post-Mortems", desc: "Root-cause accountability & fixes" },
+                { num: 5, title: "Leadership & Mentorship", desc: "Coaching peers & cross-team impact" },
             ];
         }
-        if (topicFocus === "resume_deep_dive") {
-            return [
-                { num: 1, title: "Key Project Architecture", desc: "Deconstructing listed achievements" },
-                { num: 2, title: "Tech Trade-offs & Alternatives", desc: "Why this stack vs alternatives" },
-                { num: 3, title: "Production Scaling Breakpoints", desc: "Where the architecture failed" },
-                { num: 4, title: "Operational Maintenance", desc: "Long-term tech debt & refactoring" },
-            ];
-        }
+        return [
+            { num: 1, title: "Flagship Project Context", desc: "Architecture, scale & your exact role" },
+            { num: 2, title: "Stack & Design Trade-Offs", desc: "Why this stack over alternatives" },
+            { num: 3, title: "Production Bugs & Incidents", desc: "Hardest bottleneck you resolved" },
+            { num: 4, title: "10x Traffic Re-Architecture", desc: "Where the design breaks under load" },
+            { num: 5, title: "Metrics & Retrospective", desc: "Measured impact & tech debt plan" },
+        ];
     }
-    // full_mock technical
+
+    if (type === "behavioral") {
+        return [
+            { num: 1, title: "Background & Philosophy", desc: "Core values & career trajectory" },
+            { num: 2, title: "Ownership & Execution", desc: "High-impact project deep dive (STAR)" },
+            { num: 3, title: "Conflict & Teamwork", desc: "Disagreements & stakeholder alignment" },
+            { num: 4, title: "Navigating Ambiguity", desc: "Delivering with incomplete specs" },
+            { num: 5, title: "Failure & Resilience", desc: "Outage & post-mortem accountability" },
+            { num: 6, title: "Culture & Leadership", desc: "Mentorship & company principles" },
+        ];
+    }
+
+    const round2 = category === "data_ai"
+        ? { num: 2, title: "Stats, Math & ML Foundations", desc: "Bias-variance, loss, SQL & metrics" }
+        : category === "infra_cloud"
+            ? { num: 2, title: "OS, Networking & Containers", desc: "Linux internals, DNS, TLS & K8s" }
+            : category === "security"
+                ? { num: 2, title: "Security & Threat Foundations", desc: "AuthN/AuthZ, OWASP & crypto" }
+                : { num: 2, title: "CS & Domain Fundamentals", desc: "Language runtime, DBs & concurrency" };
+
+    const round3 = category === "data_ai"
+        ? { num: 3, title: "Applied ML / SQL Coding", desc: "Pipeline transformation & edge cases" }
+        : category === "product_design"
+            ? { num: 3, title: "Product & Metric Case Study", desc: "North-star metrics & experiment design" }
+            : { num: 3, title: "Applied Coding Challenge", desc: "Algorithm design & clean code" };
+
+    const round4 = isJunior
+        ? { num: 4, title: "Clean Module & LLD Design", desc: "Object modeling, APIs & interfaces" }
+        : { num: 4, title: "High-Scale System Design", desc: "Distributed architecture & data flow" };
+
     return [
         { num: 1, title: "Project & Resume Deep-Dive", desc: "Past systems & candidate ownership" },
-        { num: 2, title: "CS & Domain Fundamentals", desc: "Language runtime, DBs, networking" },
-        { num: 3, title: "Applied Coding Challenge", desc: "Algorithm design & clean execution" },
-        { num: 4, title: "High-Scale System Design", desc: "Distributed architecture & data flow" },
-        { num: 5, title: "Production Resiliency", desc: "Debugging failures & disaster recovery" },
-        { num: 6, title: "Culture & Engineering Values", desc: "Collaboration & technical standards" },
+        round2,
+        round3,
+        round4,
+        { num: 5, title: "Production Resiliency", desc: "Debugging failures & incident recovery" },
+        { num: 6, title: "Culture & Engineering Values", desc: "Collaboration & company bar" },
     ];
 }
 
@@ -150,7 +180,10 @@ export default function InterviewWizard({ onStart, loading }: Props) {
 
     const filteredCompanies = searchQuery.trim() === ""
         ? config.companies
-        : config.companies.filter((c: any) => c.name.toLowerCase().includes(searchQuery.toLowerCase()));
+        : config.companies.filter((c: any) => {
+            const q = searchQuery.toLowerCase();
+            return c.name.toLowerCase().includes(q) || (c.domain && c.domain.toLowerCase().includes(q));
+        });
 
     const groupedFilteredCompanies = filteredCompanies.reduce((acc: any, c: any) => {
         const tier = c.tier || "other";
@@ -205,7 +238,7 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                         <label className="text-label" style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "10px" }}>
                             <Layers size={13} style={{ color: "var(--brand)" }} /> Practice Mode
                         </label>
-                        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "10px" }}>
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "10px" }}>
                             {MODES.map((m) => {
                                 const selected = mode === m.id;
                                 return (
@@ -316,9 +349,16 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                                 justifyContent: "space-between", alignItems: "center"
                             }}
                         >
-                            <span style={{ fontSize: "0.875rem", color: company ? "var(--fg-primary)" : "var(--fg-muted)", fontWeight: 600 }}>
-                                {company ? company.name : "Select Company"}
-                            </span>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                                <span style={{ fontSize: "0.875rem", color: company ? "var(--fg-primary)" : "var(--fg-muted)", fontWeight: 600 }}>
+                                    {company ? company.name : "Select Company"}
+                                </span>
+                                {company?.domain && (
+                                    <span style={{ fontSize: "0.72rem", color: "var(--fg-muted)", background: "rgba(255,255,255,0.06)", padding: "2px 8px", borderRadius: "999px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                        {company.domain}
+                                    </span>
+                                )}
+                            </div>
                             {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                         </div>
 
@@ -366,13 +406,27 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                                                     }}
                                                     style={{
                                                         padding: "8px 12px", borderRadius: "6px", cursor: "pointer",
+                                                        display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px",
                                                         fontSize: "0.85rem", color: company?.name === c.name ? "var(--brand)" : "var(--fg-primary)",
                                                         background: company?.name === c.name ? "var(--brand-glow)" : "transparent",
                                                         fontWeight: company?.name === c.name ? 700 : 500
                                                     }}
                                                     className="hover:bg-slate-800"
                                                 >
-                                                    {c.name}
+                                                    <span>{c.name}</span>
+                                                    {c.domain && (
+                                                        <span style={{
+                                                            fontSize: "0.72rem",
+                                                            color: "var(--fg-muted)",
+                                                            fontWeight: 400,
+                                                            whiteSpace: "nowrap",
+                                                            overflow: "hidden",
+                                                            textOverflow: "ellipsis",
+                                                            maxWidth: "48%"
+                                                        }}>
+                                                            {c.domain}
+                                                        </span>
+                                                    )}
                                                 </div>
                                             ))}
                                         </div>
@@ -413,42 +467,47 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                         </div>
                     </div>
 
-                    {/* Interview Type */}
-                    <div>
-                        <label className="text-label" style={{ display: "block", marginBottom: "8px" }}>Interview Focus</label>
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                            <button
-                                type="button"
-                                onClick={() => setType("technical")}
-                                className="btn"
-                                style={{
-                                    border: `1.5px solid ${type === "technical" ? "var(--brand)" : "var(--border-subtle)"}`,
-                                    background: type === "technical" ? "var(--brand-glow)" : "var(--bg-surface)",
-                                    color: type === "technical" ? "var(--brand)" : "var(--fg-secondary)",
-                                    fontWeight: type === "technical" ? 700 : 500
-                                }}
-                            >
-                                Technical & Coding
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setType("behavioral")}
-                                className="btn"
-                                style={{
-                                    border: `1.5px solid ${type === "behavioral" ? "var(--brand)" : "var(--border-subtle)"}`,
-                                    background: type === "behavioral" ? "var(--brand-glow)" : "var(--bg-surface)",
-                                    color: type === "behavioral" ? "var(--brand)" : "var(--fg-secondary)",
-                                    fontWeight: type === "behavioral" ? 700 : 500
-                                }}
-                            >
-                                Behavioral & Culture
-                            </button>
+                    {/* Interview Type — shown only for Full Realistic Mock (Topic Focus Drill locks focus directly) */}
+                    {mode !== "topic_drill" && (
+                        <div>
+                            <label className="text-label" style={{ display: "block", marginBottom: "8px" }}>Interview Focus</label>
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setType("technical")}
+                                    className="btn"
+                                    style={{
+                                        border: `1.5px solid ${type === "technical" ? "var(--brand)" : "var(--border-subtle)"}`,
+                                        background: type === "technical" ? "var(--brand-glow)" : "var(--bg-surface)",
+                                        color: type === "technical" ? "var(--brand)" : "var(--fg-secondary)",
+                                        fontWeight: type === "technical" ? 700 : 500
+                                    }}
+                                >
+                                    Technical & Coding
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setType("behavioral")}
+                                    className="btn"
+                                    style={{
+                                        border: `1.5px solid ${type === "behavioral" ? "var(--brand)" : "var(--border-subtle)"}`,
+                                        background: type === "behavioral" ? "var(--brand-glow)" : "var(--bg-surface)",
+                                        color: type === "behavioral" ? "var(--brand)" : "var(--fg-secondary)",
+                                        fontWeight: type === "behavioral" ? 700 : 500
+                                    }}
+                                >
+                                    Behavioral & Culture
+                                </button>
+                            </div>
                         </div>
-                    </div>
+                    )}
 
                     {/* Structured Interview Roadmap Preview */}
                     {(() => {
-                        const phaseSteps = getPhaseSteps(mode, topicFocus, type);
+                        const effectiveType = mode === "topic_drill"
+                            ? (topicFocus === "behavioral" ? "behavioral" : "technical")
+                            : type;
+                        const phaseSteps = getPhaseSteps(mode, topicFocus, effectiveType, role, roleLevel);
                         return (
                             <div style={{
                                 padding: "16px",
@@ -456,15 +515,15 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                                 borderRadius: "var(--radius-lg)",
                                 border: "1px solid var(--border-subtle)"
                             }}>
-                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px", gap: "8px" }}>
                                     <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                                         <Layers size={14} style={{ color: "var(--brand)" }} />
                                         <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--fg-primary)" }}>
                                             Structured Flow ({phaseSteps.length} Guided Phases)
                                         </span>
                                     </div>
-                                    <span style={{ fontSize: "0.72rem", color: "var(--brand)", fontWeight: 600 }}>
-                                        {company ? `${company.name} Calibrated` : "Domain Calibrated"}
+                                    <span style={{ fontSize: "0.72rem", color: "var(--brand)", fontWeight: 600, textAlign: "right" }}>
+                                        {company ? `${company.name}${company.domain ? ` · ${company.domain}` : ""}` : "Domain Calibrated"}
                                     </span>
                                 </div>
 
@@ -513,7 +572,7 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                                 <div style={{ marginTop: "10px", fontSize: "0.72rem", color: "var(--fg-muted)", display: "flex", alignItems: "center", gap: "6px" }}>
                                     <CheckCircle2 size={12} className="text-emerald-400 shrink-0" />
                                     <span>
-                                        Questions dynamically test <strong className="text-blue-400">{company ? company.name : "target company"}</strong>&apos;s real-world engineering stack and principles.
+                                        Questions dynamically test <strong className="text-blue-400">{company ? company.name : "target company"}</strong>{company?.domain ? ` (${company.domain})` : ""}&apos;s engineering stack and domain bar.
                                     </span>
                                 </div>
                             </div>
@@ -523,7 +582,12 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                     {/* Start Action Button */}
                     <button
                         type="button"
-                        onClick={() => onStart(role, company, type, roleLevel, mode, topicFocus)}
+                        onClick={() => {
+                            const effectiveType = mode === "topic_drill"
+                                ? (topicFocus === "behavioral" ? "behavioral" : "technical")
+                                : type;
+                            onStart(role, company, effectiveType, roleLevel, mode, topicFocus);
+                        }}
                         disabled={loading || !role || !company}
                         className="btn btn-primary"
                         style={{

@@ -4,14 +4,38 @@ LLM Model Configuration Manager — Per-Agent Model Selection.
 Each agent in the system gets a dedicated LLM provider + model based on:
 1. Its primary capability (structured JSON, reasoning, creative, fast streaming, cheap)
 2. .env overrides via AGENT_<NAME>_PROVIDER and AGENT_<NAME>_MODEL
-3. Smart fallback chains between Groq and OpenRouter
+3. Smart fallback chains between Groq and Google Gemini
 
-Standardized exclusively on Groq and OpenRouter. Gemini and NVIDIA removed.
+Standardized on Groq and Google Gemini. OpenRouter and NVIDIA removed.
 """
 import os
 from typing import Optional
 
 from loguru import logger
+
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+DEFAULT_GOOGLE_MODEL = "gemini-2.5-flash"
+
+
+def parse_model_candidates(model_spec: Optional[str]) -> list[str]:
+    """Split comma-separated model specs into a stripped, deduplicated ordered list."""
+    if not model_spec or not isinstance(model_spec, str):
+        return []
+    seen: set[str] = set()
+    candidates: list[str] = []
+    for part in model_spec.split(","):
+        cleaned = part.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            candidates.append(cleaned)
+    return candidates
+
+
+def _primary_groq_model(env_var: str = "GROQ_MODEL") -> str:
+    raw = os.getenv(env_var) or os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
+    candidates = parse_model_candidates(raw)
+    return candidates[0] if candidates else DEFAULT_GROQ_MODEL
+
 
 # -----------------------------------------------------------------------------
 # Agent Profiles — Maps each agent to its ideal provider/model
@@ -21,81 +45,81 @@ AGENT_PROFILES = {
         "env_prefix": "AGENT_RESUME",
         "capability": "structured_json",
         "default_provider": "groq",
-        "default_model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+        "default_model": _primary_groq_model(),
         "default_temperature": 0.3,
-        "fallback_chain": ["groq", "openrouter"],
+        "fallback_chain": ["groq", "google"],
     },
     "market": {
         "env_prefix": "AGENT_MARKET",
         "capability": "reasoning",
         "default_provider": "groq",
-        "default_model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+        "default_model": _primary_groq_model(),
         "default_temperature": 0.2,
-        "fallback_chain": ["groq", "openrouter"],
+        "fallback_chain": ["groq", "google"],
     },
     "market_intelligence": {
         "env_prefix": "AGENT_MARKET_INTELLIGENCE",
         "capability": "reasoning",
         "default_provider": "groq",
-        "default_model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+        "default_model": _primary_groq_model(),
         "default_temperature": 0.2,
-        "fallback_chain": ["groq", "openrouter"],
+        "fallback_chain": ["groq", "google"],
     },
     "linkedin": {
         "env_prefix": "AGENT_LINKEDIN",
         "capability": "creative",
         "default_provider": "groq",
-        "default_model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+        "default_model": _primary_groq_model(),
         "default_temperature": 0.7,
-        "fallback_chain": ["groq", "openrouter"],
+        "fallback_chain": ["groq", "google"],
     },
     "roadmap_structure": {
         "env_prefix": "AGENT_ROADMAP_STRUCTURE",
         "capability": "structured_json",
         "default_provider": "groq",
-        "default_model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+        "default_model": _primary_groq_model(),
         "default_temperature": 0.4,
-        "fallback_chain": ["groq", "openrouter"],
+        "fallback_chain": ["groq", "google"],
     },
     "roadmap_details": {
         "env_prefix": "AGENT_ROADMAP_DETAILS",
         "capability": "cheap",
         "default_provider": "groq",
-        "default_model": os.getenv("GROQ_ROADMAP_DETAILS_MODEL", "qwen/qwen3.8-27b"),
+        "default_model": _primary_groq_model("GROQ_ROADMAP_DETAILS_MODEL"),
         "default_temperature": 0.4,
-        "fallback_chain": ["groq", "openrouter"],
+        "fallback_chain": ["groq", "google"],
     },
     "interview": {
         "env_prefix": "AGENT_INTERVIEW",
         "capability": "fast_streaming",
         "default_provider": "groq",
-        "default_model": os.getenv("GROQ_INTERVIEW_MODEL", "qwen/qwen3.8-27b"),
+        "default_model": _primary_groq_model("GROQ_INTERVIEW_MODEL"),
         "default_temperature": 0.65,
-        "fallback_chain": ["groq", "openrouter"],
+        "fallback_chain": ["groq", "google"],
     },
     "interview_feedback": {
         "env_prefix": "AGENT_INTERVIEW_FEEDBACK",
         "capability": "reasoning",
         "default_provider": "groq",
-        "default_model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+        "default_model": _primary_groq_model(),
         "default_temperature": 0.6,
-        "fallback_chain": ["groq", "openrouter"],
+        "fallback_chain": ["groq", "google"],
     },
     "interview_evaluator": {
         "env_prefix": "AGENT_INTERVIEW_EVALUATOR",
         "capability": "structured_json",
         "default_provider": "groq",
-        "default_model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+        "default_model": _primary_groq_model(),
         "default_temperature": 0.2,
-        "fallback_chain": ["groq", "openrouter"],
+        "fallback_chain": ["groq", "google"],
     },
     "synthesis": {
         "env_prefix": "AGENT_SYNTHESIS",
         "capability": "reasoning",
         "default_provider": "groq",
-        "default_model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+        "default_model": _primary_groq_model(),
         "default_temperature": 0.3,
-        "fallback_chain": ["groq", "openrouter"],
+        "fallback_chain": ["groq", "google"],
     },
 }
 
@@ -168,9 +192,9 @@ class LLMConfigManager:
         """Fallback when no profile exists."""
         return {
             "provider": os.getenv("LLM_PROVIDER", "groq"),
-            "model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+            "model": _primary_groq_model(),
             "temperature": 0.7,
-            "fallback_chain": ["groq", "openrouter"],
+            "fallback_chain": ["groq", "google"],
             "capability": "unknown",
         }
 

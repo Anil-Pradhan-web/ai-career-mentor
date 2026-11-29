@@ -48,11 +48,15 @@ SKILL_ALIASES = {
     "vuejs": "Vue.js",
     "vue.js": "Vue.js",
     "angular": "Angular",
+    "express": "Express.js",
+    "expressjs": "Express.js",
+    "express.js": "Express.js",
     "mongodb": "MongoDB",
     "postgres": "PostgreSQL",
     "postgresql": "PostgreSQL",
     "mysql": "MySQL",
     "redis": "Redis",
+    "nosql": "NoSQL",
     "docker": "Docker",
     "kubernetes": "Kubernetes",
     "k8s": "Kubernetes",
@@ -63,22 +67,86 @@ SKILL_ALIASES = {
     "django": "Django",
     "flask": "Flask",
     "spring": "Spring Boot",
+    "spring boot": "Spring Boot",
     "tensorflow": "TensorFlow",
     "pytorch": "PyTorch",
     "machine learning": "Machine Learning",
     "deep learning": "Deep Learning",
     "nlp": "NLP",
+    "rag": "RAG",
+    "retrieval-augmented generation": "RAG",
+    "retrieval augmented generation": "RAG",
+    "llm": "LLM Integration",
+    "llms": "LLM Integration",
+    "llm integration": "LLM Integration",
+    "prompt engineering": "Prompt Engineering",
+    "multi-agent": "Multi-Agent Systems",
+    "multi-agent systems": "Multi-Agent Systems",
+    "multi agent systems": "Multi-Agent Systems",
+    "yolo": "YOLO",
+    "yolov8": "YOLO",
+    "yolo11": "YOLO",
+    "yolo11n": "YOLO",
+    "computer vision": "Computer Vision",
+    "object detection": "Object Detection",
+    "anomaly detection": "Anomaly Detection",
+    "model fine-tuning": "Model Fine-Tuning",
+    "fine-tuning": "Model Fine-Tuning",
+    "mcp": "MCP",
+    "model context protocol": "MCP",
+    "tool calling": "Tool Calling",
+    "websockets": "WebSockets",
+    "websocket": "WebSockets",
+    "server-sent events": "Server-Sent Events (SSE)",
+    "sse": "Server-Sent Events (SSE)",
+    "operating systems": "Operating Systems",
+    "computer networks": "Computer Networks",
+    "faiss": "FAISS",
     "sql": "SQL",
     "rest api": "REST API",
+    "rest apis": "REST API",
+    "restful api": "REST API",
+    "restful apis": "REST API",
     "graphql": "GraphQL",
+    "grpc": "gRPC",
     "ci/cd": "CI/CD",
+    "cicd": "CI/CD",
+    "ci cd": "CI/CD",
     "github actions": "GitHub Actions",
+    "gitlab ci": "GitLab CI/CD",
+    "gitlab ci/cd": "GitLab CI/CD",
     "jenkins": "Jenkins",
     "linux": "Linux",
+    "linux cli": "Linux",
+    "linux commands": "Linux",
     "git": "Git",
     "github": "Git",
     "gitlab": "Git",
     "system design": "System Design",
+    "dsa": "Data Structures & Algorithms",
+    "data structures": "Data Structures & Algorithms",
+    "data structures & algorithms": "Data Structures & Algorithms",
+    "data structures and algorithms": "Data Structures & Algorithms",
+    "oop": "Object-Oriented Programming",
+    "object-oriented programming": "Object-Oriented Programming",
+    "object oriented programming": "Object-Oriented Programming",
+    "solid principles": "SOLID Principles",
+    "design patterns": "Design Patterns",
+    "asynchronous programming": "Asynchronous Programming",
+    "asyncio": "Asynchronous Programming",
+    "concurrency": "Concurrency & Multithreading",
+    "multithreading": "Concurrency & Multithreading",
+    "concurrency & multithreading": "Concurrency & Multithreading",
+    "memory management": "Memory Management",
+    "mvc": "MVC Architecture",
+    "mvc architecture": "MVC Architecture",
+    "distributed systems": "Distributed Systems",
+    "microservices": "Microservices Architecture",
+    "microservices architecture": "Microservices Architecture",
+    "jwt": "JWT Authentication",
+    "jwt authentication": "JWT Authentication",
+    "oauth 2.0": "OAuth 2.0",
+    "oauth2": "OAuth 2.0",
     "c++": "C++",
     "cpp": "C++",
     "rust": "Rust",
@@ -87,10 +155,65 @@ SKILL_ALIASES = {
     "nestjs": "NestJS",
     "tailwind": "TailwindCSS",
     "tailwindcss": "TailwindCSS",
+    "tailwind css": "TailwindCSS",
     "sass": "Sass",
     "less": "Less",
+    "vite": "Vite",
+    "redux": "Redux",
+    "zustand": "Zustand",
+    "jest": "Jest",
+    "playwright": "Playwright",
+    "playwright cli": "Playwright",
+    "selenium": "Selenium",
+    "cypress": "Cypress",
+    "storybook": "Storybook",
+    "eslint": "ESLint",
+    "figma": "Figma",
+    "adobe xd": "Adobe XD",
+    "vercel": "Vercel",
+    "postman": "Postman",
+    "jupyter notebook": "Jupyter Notebook",
+    "jupyter notebooks": "Jupyter Notebook",
+    "jupyter lab": "Jupyter Notebook",
+    "google colab": "Google Colab",
     "langchain": "LangChain",
     "langgraph": "LangGraph",
+    "llamaindex": "LlamaIndex",
+    "hugging face": "Hugging Face",
+    "huggingface": "Hugging Face",
+    "hugging face transformers": "Hugging Face",
+    "weights & biases": "Weights & Biases",
+    "wandb": "Weights & Biases",
+    "langsmith": "LangSmith",
+    "vllm": "vLLM",
+    "ollama": "Ollama",
+    "openai api": "OpenAI API",
+    "llmops": "LLMOps",
+    "aws sagemaker": "AWS SageMaker",
+    "dvc": "DVC",
+    "triton inference server": "Triton Inference Server",
+    "tensorrt": "TensorRT",
+    "onnx": "ONNX",
+    "cuda": "CUDA",
+    "mlflow": "MLflow",
+    "kubeflow": "Kubeflow",
+    "airflow": "Airflow",
+    "apache airflow": "Airflow",
+    "apache spark": "Apache Spark",
+    "pyspark": "Apache Spark",
+    "snowflake": "Snowflake",
+    "bigquery": "BigQuery",
+    "dbt": "dbt",
+    "hadoop": "Hadoop",
+    "scala": "Scala",
+    "xgboost": "XGBoost",
+    "tableau": "Tableau",
+    "power bi": "Power BI",
+    "microsoft excel": "Excel",
+    "ms excel": "Excel",
+    "spacy": "spaCy",
+    "nltk": "NLTK",
+    "bert": "BERT",
     "autogen": "AutoGen",
     "ag2": "AutoGen",
     "pydantic": "Pydantic",
@@ -103,6 +226,7 @@ SKILL_ALIASES = {
     "prisma": "Prisma",
     "apollo": "Apollo GraphQL",
     "kafka": "Apache Kafka",
+    "apache kafka": "Apache Kafka",
     "rabbitmq": "RabbitMQ",
     "prometheus": "Prometheus",
     "grafana": "Grafana",
@@ -113,19 +237,131 @@ SKILL_ALIASES = {
     "nginx": "Nginx",
     "apache": "Apache",
     "terraform": "Terraform",
+    "terraform cli": "Terraform",
+    "terraform cloud": "Terraform",
     "ansible": "Ansible",
+    "helm": "Helm",
+    "istio": "Istio",
+    "argocd": "ArgoCD",
+    "hashicorp vault": "HashiCorp Vault",
+    "trivy": "Trivy",
+    "owasp": "OWASP Top 10",
+    "owasp top 10": "OWASP Top 10",
+    "burp suite": "Burp Suite",
+    "metasploit": "Metasploit",
+    "nmap": "Nmap",
+    "wireshark": "Wireshark",
+    "kali linux": "Kali Linux",
+    "splunk": "Splunk",
+    "sonarqube": "SonarQube",
+    "snyk": "Snyk",
+    "jira": "Jira",
+    "confluence": "Confluence",
+    "jmeter": "JMeter",
+    "cucumber": "Cucumber (BDD)",
     "pandas": "Pandas",
     "numpy": "NumPy",
     "scikit-learn": "Scikit-Learn",
     "scikit learn": "Scikit-Learn",
     "sklearn": "Scikit-Learn",
     "opencv": "OpenCV",
+    "opencv library": "OpenCV",
+    "pytest": "Pytest",
+    "html5": "HTML5 & CSS3",
+    "css3": "HTML5 & CSS3",
+    "html5 & css3": "HTML5 & CSS3",
     "swift": "Swift",
+    "swiftui": "SwiftUI",
+    "uikit": "UIKit",
+    "xcode": "Xcode",
+    "core data": "Core Data",
+    "swiftdata": "SwiftData",
     "kotlin": "Kotlin",
+    "jetpack compose": "Jetpack Compose",
+    "android sdk": "Android SDK",
+    "dagger hilt": "Dagger Hilt",
+    "retrofit": "Retrofit",
+    "room db": "Room DB",
+    "gradle": "Gradle",
     "dart": "Dart",
     "flutter": "Flutter",
     "react native": "React Native",
     "xamarin": "Xamarin",
+    "c#": "C#",
+    "csharp": "C#",
+    "unity3d": "Unity",
+    "unity engine": "Unity",
+    "unreal engine": "Unreal Engine",
+    "blender": "Blender",
+    "arkit": "ARKit",
+    "arcore": "ARCore",
+    "openxr": "OpenXR",
+    "webxr": "WebXR",
+    "solidity": "Solidity",
+    "hardhat": "Hardhat",
+    "foundry cli": "Foundry",
+    "web3.js": "Web3.js",
+    "ethers.js": "Ethers.js",
+    "freertos": "RTOS (FreeRTOS)",
+    "rtos": "RTOS (FreeRTOS)",
+    "mqtt": "MQTT",
+    "arm cortex": "ARM Cortex",
+    "esp32": "ESP32",
+    "ros": "ROS / ROS2",
+    "ros2": "ROS / ROS2",
+    "gazebo": "Gazebo",
+}
+
+TRIVIAL_IDE_TOOLS = {
+    "vs code",
+    "visual studio code",
+    "intellij idea",
+    "intellij",
+    "pycharm",
+    "webstorm",
+    "sublime text",
+    "eclipse",
+    "notepad++",
+}
+
+BENCHMARK_EQUIVALENTS: dict[str, set[str]] = {
+    "rest api": {"rest api", "rest apis", "restful api", "restful apis", "fastapi", "django", "flask", "spring boot", "express.js"},
+    "restful apis": {"rest api", "rest apis", "restful api", "restful apis", "fastapi", "django", "flask", "spring boot", "express.js"},
+    "tailwind css": {"tailwindcss", "tailwind css"},
+    "javascript (es6+)": {"javascript", "javascript (es6+)"},
+    "linux": {"linux", "linux cli", "linux commands", "linux terminal", "linux systems", "bash", "unix"},
+    "linux cli": {"linux", "linux cli", "linux commands", "linux terminal", "linux systems", "bash", "unix"},
+    "linux systems": {"linux", "linux cli", "linux commands", "linux terminal", "linux systems", "bash", "unix"},
+    "ci/cd": {"ci/cd", "cicd", "github actions", "gitlab ci/cd", "gitlab ci", "jenkins"},
+    "gitlab ci/cd": {"ci/cd", "cicd", "github actions", "gitlab ci/cd", "gitlab ci", "jenkins"},
+    "github actions": {"github actions", "ci/cd", "cicd"},
+    "sql": {"sql", "postgresql", "mysql", "sqlite", "mariadb"},
+    "nosql": {"nosql", "nosql databases", "mongodb", "redis", "dynamodb", "cassandra", "elasticsearch", "firebase"},
+    "nosql databases": {"nosql", "nosql databases", "mongodb", "redis", "dynamodb", "cassandra", "elasticsearch", "firebase"},
+    "git": {"git", "github", "gitlab"},
+    "data structures & algorithms": {"data structures & algorithms", "dsa", "algorithms"},
+    "object-oriented programming": {"object-oriented programming", "oop", "java", "c++"},
+    "asynchronous programming": {"asynchronous programming", "asyncio", "fastapi", "node.js", "multi-agent systems", "langgraph"},
+    "concurrency & multithreading": {"concurrency & multithreading", "multithreading", "concurrency", "asynchronous programming", "asyncio", "goroutines"},
+    "distributed systems": {"distributed systems", "microservices architecture", "apache kafka", "rabbitmq", "kubernetes"},
+    "system design": {"system design", "distributed systems", "microservices architecture", "scalable"},
+    "automated testing": {"pytest", "jest", "playwright", "selenium", "cypress", "unit testing", "automated testing", "test automation", "ci/cd"},
+    "test automation": {"pytest", "jest", "playwright", "selenium", "cypress", "unit testing", "automated testing", "test automation", "ci/cd"},
+    "rag systems": {"rag", "rag systems"},
+    "fine-tuning (peft/lora)": {"model fine-tuning", "fine-tuning", "lora", "peft"},
+    "vector databases (pinecone/milvus/chroma)": {"vector databases", "faiss", "pinecone", "milvus", "chroma", "chromadb", "qdrant"},
+    "vector embeddings": {"faiss", "rag", "vector embeddings"},
+    "prometheus & grafana": {"prometheus", "grafana"},
+    "pandas & numpy": {"pandas", "numpy"},
+    "big data (spark)": {"apache spark", "pyspark"},
+    "state management": {"state management", "redux", "zustand"},
+    "aws sagemaker": {"aws sagemaker"},
+    "python (pandas/matplotlib)": {"python", "pandas"},
+    "scientific computing (numpy/scipy)": {"numpy", "scipy", "python"},
+    "computer vision basics": {"computer vision", "opencv"},
+    "kubernetes": {"kubernetes", "k8s", "kubectl"},
+    "kubernetes cli (kubectl)": {"kubernetes", "k8s", "kubectl"},
+    "docker": {"docker", "docker desktop"},
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -228,70 +464,350 @@ def is_garbage_text(text: str) -> bool:
 # Skill Extraction
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _contains_token(text_lower: str, token: str) -> bool:
+    """Boundary-aware case-insensitive match avoiding partial word false positives."""
+    if not token:
+        return False
+    pattern = rf"(?<![a-z0-9_]){re.escape(token.lower())}(?![a-z0-9_])"
+    return bool(re.search(pattern, text_lower))
+
+
+def canonicalize_skills(skills: list[str]) -> list[str]:
+    """Normalize aliases and deduplicate extracted skill labels while preserving order."""
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for raw in skills or []:
+        if not isinstance(raw, str):
+            continue
+        item = " ".join(raw.split()).strip()
+        if not item:
+            continue
+        lower = item.lower()
+        canonical = SKILL_ALIASES.get(lower)
+        if not canonical and lower.endswith("s") and lower[:-1] in SKILL_ALIASES:
+            canonical = SKILL_ALIASES[lower[:-1]]
+        label = canonical or item
+        key = label.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(label)
+    return cleaned
+
+
+_BENCHMARK_QUALIFIER_NOISE = {
+    "es6+",
+    "basics",
+    "advanced",
+    "expert",
+    "localization",
+    "testing",
+    "scripting",
+}
+
+_WRAPPER_SUFFIXES = (
+    " cli",
+    " library",
+    " desktop",
+    " editor",
+    " console",
+    " terminal",
+    " environment",
+    " suite",
+    " dashboard",
+    " hub",
+    " integration",
+    " basics",
+    " systems",
+    " databases",
+    " expert",
+)
+
+
+def _direct_benchmark_match(
+    term_lower: str,
+    skills_lower: set[str],
+    resume_text_lower: str,
+) -> bool:
+    """Match a single concrete term against canonical candidate skills, equivalents, or resume text."""
+    term = " ".join((term_lower or "").split()).strip()
+    if not term:
+        return False
+
+    canonical = SKILL_ALIASES.get(term, term).lower()
+    if term in skills_lower or canonical in skills_lower:
+        return True
+
+    equivalents = BENCHMARK_EQUIVALENTS.get(term) or BENCHMARK_EQUIVALENTS.get(canonical) or set()
+    for eq in equivalents:
+        if eq in skills_lower:
+            return True
+        if eq != "go" and resume_text_lower and _contains_token(resume_text_lower, eq):
+            return True
+
+    # Guard bare "go" against false-matching everyday English verb "go" in prose
+    if term != "go" and resume_text_lower and _contains_token(resume_text_lower, term):
+        return True
+
+    return False
+
+
+def _benchmark_variants(benchmark_item: str, skills_lower: set[str]) -> list[str]:
+    """Expand parenthetical options, protected slashes, and tool wrapper suffixes uniformly."""
+    low = " ".join((benchmark_item or "").strip().lower().split())
+    if not low:
+        return []
+
+    variants: list[str] = [low]
+    if low in BENCHMARK_EQUIVALENTS:
+        return variants
+
+    # Extract concrete options inside parentheses (e.g., "Kubernetes CLI (kubectl)", "Vector DBs (Pinecone/Milvus/Chroma)")
+    for paren in re.findall(r"\(([^)]+)\)", low):
+        for part in re.split(r"[,/]", paren):
+            clean_part = " ".join(part.split()).strip(" .:-")
+            if len(clean_part) >= 2 and clean_part not in _BENCHMARK_QUALIFIER_NOISE:
+                variants.append(clean_part)
+
+    base = " ".join(re.sub(r"\([^)]*\)", " ", low).split()).strip(" .:-")
+    if base and base != low:
+        variants.append(base)
+
+    # Strip known wrapper suffixes only when the resulting stem is a known skill or benchmark
+    for cand in list(variants):
+        for suffix in _WRAPPER_SUFFIXES:
+            if cand.endswith(suffix):
+                stem = cand[: -len(suffix)].strip(" .:-")
+                if stem and (stem in SKILL_ALIASES or stem in BENCHMARK_EQUIVALENTS or stem in skills_lower):
+                    variants.append(stem)
+
+    if base.startswith("ci/cd ") or " ci/cd" in base:
+        variants.append("ci/cd")
+
+    # Protect compound tokens with intentional slashes before splitting alternatives like "AWS/GCP" or "Python / Go"
+    protected_tokens = {"ci/cd": "__cicd__", "ui/ux": "__uiux__", "tcp/ip": "__tcpip__", "etl/elt": "__etlelt__", "ar/vr": "__arvr__"}
+    protected = base
+    for orig, token in protected_tokens.items():
+        protected = protected.replace(orig, token)
+
+    if "/" in protected:
+        for seg in protected.split("/"):
+            restored = seg
+            for orig, token in protected_tokens.items():
+                restored = restored.replace(token, orig)
+            clean_seg = " ".join(restored.split()).strip(" .:-")
+            for suffix in _WRAPPER_SUFFIXES + (" scripting", " api design", " infrastructure"):
+                if clean_seg.endswith(suffix):
+                    clean_seg = clean_seg[: -len(suffix)].strip(" .:-")
+            if len(clean_seg) >= 2 and clean_seg not in _BENCHMARK_QUALIFIER_NOISE:
+                variants.append(clean_seg)
+
+    # Preserve order while deduplicating
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for v in variants:
+        if v not in seen:
+            seen.add(v)
+            ordered.append(v)
+    return ordered
+
+
+def skill_matches_benchmark(
+    benchmark_item: str,
+    candidate_skills: list[str],
+    resume_text_lower: str = "",
+) -> bool:
+    """True if a target role benchmark item is satisfied by candidate skills, equivalents, or resume text."""
+    target_lower = (benchmark_item or "").strip().lower()
+    if not target_lower:
+        return False
+
+    canonical_skills = canonicalize_skills(candidate_skills)
+    skills_lower = {s.lower() for s in canonical_skills}
+
+    for candidate in _benchmark_variants(target_lower, skills_lower):
+        if _direct_benchmark_match(candidate, skills_lower, resume_text_lower):
+            return True
+
+    return False
+
+
+def evaluate_rag_alignment(
+    candidate_skills: list[str],
+    role_data: Optional[dict],
+    resume_text: str = "",
+) -> Optional[dict]:
+    """Compute alias-aware target role alignment against RAG benchmark criteria."""
+    if not role_data:
+        return None
+
+    resume_lower = (resume_text or "").lower()
+    gold_skills = role_data.get("gold_standard_skills", [])
+    toolchain = [
+        t for t in role_data.get("common_toolchain", [])
+        if t.strip().lower() not in TRIVIAL_IDE_TOOLS
+    ]
+    concepts = role_data.get("core_concepts", [])
+
+    matched_gold = [s for s in gold_skills if skill_matches_benchmark(s, candidate_skills, resume_lower)]
+    matched_tools = [t for t in toolchain if skill_matches_benchmark(t, candidate_skills, resume_lower)]
+    matched_concepts = [c for c in concepts if skill_matches_benchmark(c, candidate_skills, resume_lower)]
+
+    match_rate = round((len(matched_gold) / len(gold_skills)) * 100) if gold_skills else 0
+    return {
+        "gold_standard_skills": gold_skills,
+        "common_toolchain": toolchain,
+        "action_verbs": role_data.get("action_verbs", []),
+        "core_concepts": concepts,
+        "experience_benchmarks": role_data.get("experience_benchmarks", {}),
+        "matched_gold_skills": matched_gold,
+        "matched_toolchain": matched_tools,
+        "matched_core_concepts": matched_concepts,
+        "skills_match_rate": match_rate,
+    }
+
+
 def extract_skills(text: str) -> list:
-
+    if not text:
+        return []
     text_lower = text.lower()
-
-    found = []
+    found: list[str] = []
 
     for alias, canonical in SKILL_ALIASES.items():
-
-        if alias in text_lower:
+        if _contains_token(text_lower, alias):
             found.append(canonical)
 
-    return sorted(set(found))
+    # Match uppercase 'Go' separately so everyday lowercase 'go' does not false-trigger
+    if re.search(r"(?<![A-Za-z0-9_])Go(?![A-Za-z0-9_])", text):
+        found.append("Go")
+
+    return sorted(canonicalize_skills(found))
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Experience Estimation
 # ─────────────────────────────────────────────────────────────────────────────
 
-def is_education_or_project_context(context_before: str) -> bool:
-    """Helper to detect if context preceding a date range is academic or project-related."""
-    context_lower = context_before.lower()
-    
-    # Check for education indicators
-    edu_indicators = [
-        "education", "college", "university", "school", "b.tech", "btech", 
-        "m.tech", "mtech", "b.e.", "b.sc", "m.sc", "bachelor", "master", 
-        "phd", "academic", "hsc", "ssc", "coursework", "degree", "cgpa", "cgp"
-    ]
-    if any(kw in context_lower for kw in edu_indicators):
+_EXCLUDED_SECTION_PATTERN = (
+    r"EDUCATION|ACADEMIC\s+BACKGROUND|ACADEMIC\s+QUALIFICATIONS|QUALIFICATIONS|"
+    r"TECHNICAL\s+PROJECTS|PERSONAL\s+PROJECTS|ACADEMIC\s+PROJECTS|KEY\s+PROJECTS|CAPSTONE\s+PROJECTS|PROJECTS|"
+    r"TRAINING\s*(?:&|AND)?\s*CERTIFICATIONS?|TRAINING|CERTIFICATIONS|"
+    r"ACHIEVEMENTS\s*(?:&|AND)?\s*CERTIFICATIONS?|ACHIEVEMENTS|AWARDS|HONORS|COURSEWORK|HACKATHONS|EXTRACURRICULAR|VOLUNTEER"
+)
+_EMPLOYMENT_SECTION_PATTERN = (
+    r"WORK\s+EXPERIENCE|PROFESSIONAL\s+EXPERIENCE|EMPLOYMENT\s+HISTORY|WORK\s+HISTORY|"
+    r"CAREER\s+HISTORY|INTERNSHIP\s+EXPERIENCE|INTERNSHIPS|EMPLOYMENT|EXPERIENCE"
+)
+_EXCLUDED_SECTION_RE = re.compile(rf"^(?:{_EXCLUDED_SECTION_PATTERN})$", re.IGNORECASE)
+_EMPLOYMENT_SECTION_RE = re.compile(rf"^(?:{_EMPLOYMENT_SECTION_PATTERN})$", re.IGNORECASE)
+_INLINE_SECTION_RE = re.compile(
+    rf"(?<![A-Za-z])(?:(?P<emp_upper>{_EMPLOYMENT_SECTION_PATTERN})|(?P<exc_upper>{_EXCLUDED_SECTION_PATTERN}))(?:\s*:)?(?=\s|$)"
+    rf"|(?<![A-Za-z])(?:(?P<emp_colon>{_EMPLOYMENT_SECTION_PATTERN})|(?P<exc_colon>{_EXCLUDED_SECTION_PATTERN}))\s*:",
+    re.MULTILINE,
+)
+
+
+def _extract_section_spans(text: str) -> list[tuple[int, str]]:
+    """Return sorted (char_offset, section_type) markers across multiline or collapsed resume text."""
+    spans: dict[int, str] = {}
+
+    if "\n" in text:
+        offset = 0
+        for line in text.splitlines(keepends=True):
+            heading = re.sub(r"^[#*\-•\d.\s]+", "", line).strip().rstrip(":").strip()
+            if 3 <= len(heading) <= 48:
+                if _EMPLOYMENT_SECTION_RE.fullmatch(heading):
+                    spans[offset] = "employment"
+                elif _EXCLUDED_SECTION_RE.fullmatch(heading):
+                    spans[offset] = "excluded"
+            offset += len(line)
+
+    for m in _INLINE_SECTION_RE.finditer(text):
+        matched_text = m.group(0)
+        is_colon = matched_text.rstrip().endswith(":")
+        is_upper = matched_text.rstrip(": ").isupper()
+        if not (is_colon or is_upper):
+            continue
+        sec_type = "employment" if (m.group("emp_upper") or m.group("emp_colon")) else "excluded"
+        spans.setdefault(m.start(), sec_type)
+
+    return sorted(spans.items(), key=lambda item: item[0])
+
+
+def _section_at(spans: list[tuple[int, str]], pos: int) -> tuple[str, int]:
+    active = ("unknown", 0)
+    for offset, sec_type in spans:
+        if offset > pos:
+            break
+        active = (sec_type, offset)
+    return active
+
+
+def is_education_or_project_context(context_before: str, context_after: str = "") -> bool:
+    """Detect whether text surrounding a date range reflects schooling, training, or standalone projects."""
+    before_low = (context_before or "").lower()
+    combined_low = f"{before_low} {(context_after or '').lower()}"
+
+    edu_indicators = (
+        "education", "college", "university", "school", "vidyalaya", "mandir",
+        "cbse", "icse", "class x", "class xii", "class 10", "class 12",
+        "higher secondary", "secondary school", "b.tech", "btech",
+        "m.tech", "mtech", "b.e.", "b.sc", "m.sc", "bachelor", "master",
+        "phd", "academic", "hsc", "ssc", "coursework", "degree", "cgpa", "gpa",
+    )
+    if any(kw in combined_low for kw in edu_indicators):
         return True
-        
-    # Check for personal/academic project indicators (excluding professional titles like Project Manager)
-    if "project" in context_lower or "hackathon" in context_lower:
-        job_keywords = ["manager", "lead", "engineer", "director", "coordinator", "professional"]
-        if any(j in context_lower for j in job_keywords):
+
+    if any(marker in combined_low for marker in ("solo developer", "training program", "hackathon")):
+        return True
+
+    if "project" in before_low:
+        if any(p_cue in combined_low for p_cue in ("github", "live demo", "team:")):
+            return True
+        job_keywords = ("manager", "lead", "engineer", "director", "coordinator", "professional", "intern")
+        if any(j in before_low for j in job_keywords):
             return False
         return True
-        
+
     return False
 
 
 def estimate_experience(text: str) -> float:
     """
-    Estimates total years of experience by searching for date patterns,
-    combining Month-Year, Numeric MM/YYYY, and Year-only ranges,
-    and merging overlapping intervals to calculate true cumulative experience.
+    Estimate cumulative work/internship experience in years by parsing date ranges
+    outside education, project, training, and achievement sections and merging overlaps.
     """
+    if not text:
+        return 0.0
+
     now = datetime.now()
     current_year = now.year
     current_month = now.month
 
-    intervals = []
+    section_spans = _extract_section_spans(text)
+    intervals: list[tuple[int, int]] = []
 
-    # Map month string to numeric month
+    def _should_skip(match_start: int, match_end: int) -> bool:
+        section, section_start = _section_at(section_spans, match_start)
+        if section == "excluded":
+            return True
+        lower_bound = max(section_start, match_start - 260) if section == "employment" else max(0, match_start - 260)
+        context_before = text[lower_bound:match_start]
+        context_after = text[match_end:match_end + 110]
+        if section == "employment":
+            local_window = f"{context_before[-120:]} {context_after[:80]}".lower()
+            degree_cues = ("b.tech", "btech", "m.tech", "mtech", "bachelor", "master", "cgpa", "cbse", "icse", "class x", "class xii")
+            return any(cue in local_window for cue in degree_cues)
+        return is_education_or_project_context(context_before, context_after)
+
     month_map = {
         "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-        "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12
+        "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
     }
     months_regex = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*"
 
-    # 1. Match Text Month-Year ranges (e.g., "Jan 2020 - Mar 2022", "January 2020 to Present")
+    # 1. Text Month-Year ranges (e.g., "Jan 2020 - Mar 2022", "January 2020 to Present")
     month_year_pattern = rf"\b({months_regex})\s*((?:19|20)\d{{2}})\s*(?:-|to|–)\s*([pP]resent|[cC]urrent|[nN]ow|{months_regex}\s*(?:19|20)\d{{2}})\b"
     for match in re.finditer(month_year_pattern, text, re.IGNORECASE):
-        context_before = text[max(0, match.start() - 150):match.start()]
-        if is_education_or_project_context(context_before):
+        if _should_skip(match.start(), match.end()):
             continue
         start_m_str, start_y_str, end_str = match.groups()
         try:
@@ -299,7 +815,7 @@ def estimate_experience(text: str) -> float:
             if start_year > current_year:
                 continue
             start_month = month_map.get(start_m_str[:3].lower(), 1)
-            
+
             if any(kw in end_str.lower() for kw in ["present", "current", "now"]):
                 end_year = current_year
                 end_month = current_month
@@ -311,7 +827,7 @@ def estimate_experience(text: str) -> float:
                     end_month = month_map.get(end_m_match.group(1)[:3].lower(), 12)
                 else:
                     continue
-            
+
             start_idx = start_year * 12 + start_month
             end_idx = end_year * 12 + end_month
             if start_idx <= end_idx:
@@ -319,11 +835,10 @@ def estimate_experience(text: str) -> float:
         except Exception:
             continue
 
-    # 2. Match Numeric Month-Year ranges (e.g., "06/2018 - 12/2022", "5-2019 to Present")
+    # 2. Numeric Month-Year ranges (e.g., "06/2018 - 12/2022", "5-2019 to Present")
     numeric_month_year_pattern = r"\b(0?[1-9]|1[0-2])\s*[\/-]\s*((?:19|20)\d{2})\s*(?:-|to|–)\s*([pP]resent|[cC]urrent|[nN]ow|(?:0?[1-9]|1[0-2])\s*[\/-]\s*(?:19|20)\d{2})\b"
     for match in re.finditer(numeric_month_year_pattern, text, re.IGNORECASE):
-        context_before = text[max(0, match.start() - 150):match.start()]
-        if is_education_or_project_context(context_before):
+        if _should_skip(match.start(), match.end()):
             continue
         start_m_str, start_y_str, end_str = match.groups()
         try:
@@ -331,7 +846,7 @@ def estimate_experience(text: str) -> float:
             if start_year > current_year:
                 continue
             start_month = int(start_m_str)
-            
+
             if any(kw in end_str.lower() for kw in ["present", "current", "now"]):
                 end_year = current_year
                 end_month = current_month
@@ -342,7 +857,7 @@ def estimate_experience(text: str) -> float:
                     end_year = int(end_parts[1])
                 else:
                     continue
-            
+
             start_idx = start_year * 12 + start_month
             end_idx = end_year * 12 + end_month
             if start_idx <= end_idx:
@@ -350,11 +865,10 @@ def estimate_experience(text: str) -> float:
         except Exception:
             continue
 
-    # 3. Match Year-only ranges (e.g., "2018 - 2022", "2019 to Present")
+    # 3. Year-only ranges (e.g., "2018 - 2022", "2019 to Present")
     year_only_pattern = r"\b((?:19|20)\d{2})\s*(?:-|to|–)\s*([pP]resent|[cC]urrent|[nN]ow|(?:19|20)\d{2})\b"
     for match in re.finditer(year_only_pattern, text, re.IGNORECASE):
-        context_before = text[max(0, match.start() - 150):match.start()]
-        if is_education_or_project_context(context_before):
+        if _should_skip(match.start(), match.end()):
             continue
         s_y, e_y = match.groups()
         try:
@@ -367,7 +881,7 @@ def estimate_experience(text: str) -> float:
             else:
                 end_year = int(e_y)
                 end_month = 12
-            
+
             start_idx = start_year * 12 + 1
             end_idx = end_year * 12 + end_month
             if start_idx <= end_idx:
@@ -424,24 +938,21 @@ def calculate_ats_score(
 
     if role_data:
         gold_skills = role_data.get("gold_standard_skills", [])
-        common_tools = role_data.get("common_toolchain", [])
+        common_tools = [
+            t for t in role_data.get("common_toolchain", [])
+            if t.strip().lower() not in TRIVIAL_IDE_TOOLS
+        ]
         core_concepts = role_data.get("core_concepts", [])
-        required_keywords = set(gold_skills + common_tools + core_concepts)
-        
-        matched_count = 0
-        for kw in required_keywords:
-            kw_escaped = re.escape(kw.lower())
-            if kw_escaped.isalnum():
-                pattern = rf"\b{kw_escaped}\b"
-            else:
-                pattern = kw_escaped
-            if re.search(pattern, text_lower):
-                matched_count += 1
-                
-        keyword_score = min(max(len(skills), matched_count * 4), 35)
+        required_keywords = list(dict.fromkeys(gold_skills + common_tools + core_concepts))
+
+        matched_count = sum(
+            1 for kw in required_keywords
+            if skill_matches_benchmark(kw, skills, text_lower)
+        )
+        keyword_score = min(max(len(canonicalize_skills(skills)), matched_count * 3), 35)
     else:
         keyword_score = min(
-            len(skills) * 2,
+            len(canonicalize_skills(skills)) * 2,
             35,
         )
 
@@ -452,18 +963,32 @@ def calculate_ats_score(
         r"\b\d+(?:\.\d+)?x\b",
         r"\$\d+(?:,\d+)*(?:\.\d+)?",
         r"\b\d+(?:\.\d+)?[kKmMbB]\b",
+        r"<\s*\d+(?:\.\d+)?\s*(?:ms|s|sec)\b",
+        r"\b\d+\s*[–-]\s*\d+\s*(?:ms|s|sec|seconds?|minutes?|hours?|days?)\b",
+        r"\b\d+\s*[×x]\s*\d+\s*(?:px|ms)?\b",
+        r"\b\d+(?:,\d+)*\+",
+        r"\b\d+(?:\.\d+)?\s*(?:percentile|cgpa)\b",
+        r"\b\d+(?:,\d+)*\+?\s*(?:[a-z]+\s+)?(?:tests?|images?|users?|requests?|req/s|sources?|stages?|tracks?|problems?|participants?|milestones?|apis?|pipelines?|endpoints?|ms|sec|seconds?|minutes?|hours?)\b",
     ]
 
-    metrics_count = 0
-
+    raw_spans: list[tuple[int, int]] = []
     for pattern in metric_patterns:
+        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+            raw_spans.append((match.start(), match.end()))
 
-        metrics_count += len(
-            re.findall(pattern, text)
-        )
+    unique_metric_count = 0
+    if raw_spans:
+        raw_spans.sort()
+        merged_spans = [raw_spans[0]]
+        for s_pos, e_pos in raw_spans[1:]:
+            if s_pos <= merged_spans[-1][1]:
+                merged_spans[-1] = (merged_spans[-1][0], max(merged_spans[-1][1], e_pos))
+            else:
+                merged_spans.append((s_pos, e_pos))
+        unique_metric_count = len(merged_spans)
 
     achievement_score = min(
-        metrics_count * 4,
+        unique_metric_count * 3,
         30,
     )
 
@@ -472,7 +997,7 @@ def calculate_ats_score(
     found_verbs = {
         verb
         for verb in ACTION_VERBS
-        if verb in text_lower
+        if _contains_token(text_lower, verb)
     }
 
     action_score = min(
@@ -519,25 +1044,26 @@ def detect_strengths(
     experience: float,
     ats_breakdown: dict,
     role_data: Optional[dict] = None,
+    resume_text: str = "",
 ):
 
     strengths = []
-    skills_lower = {s.lower() for s in skills}
+    text_lower = (resume_text or "").lower()
 
     if role_data:
-        matched = []
-        for gs in role_data.get("gold_standard_skills", []):
-            if gs.lower() in skills_lower:
-                matched.append(gs)
+        matched = [
+            gs for gs in role_data.get("gold_standard_skills", [])
+            if skill_matches_benchmark(gs, skills, text_lower)
+        ]
         if matched:
-            strengths.append(f"Strong alignment in key skills: {', '.join(matched[:3])}")
+            strengths.append(f"Strong alignment in core skills: {', '.join(matched[:4])}")
             
-        matched_tools = []
-        for ct in role_data.get("common_toolchain", []):
-            if ct.lower() in skills_lower:
-                matched_tools.append(ct)
+        matched_tools = [
+            ct for ct in role_data.get("common_toolchain", [])
+            if ct.strip().lower() not in TRIVIAL_IDE_TOOLS and skill_matches_benchmark(ct, skills, text_lower)
+        ]
         if matched_tools:
-            strengths.append(f"Familiar with toolchain: {', '.join(matched_tools[:3])}")
+            strengths.append(f"Hands-on tooling & infra: {', '.join(matched_tools[:4])}")
     else:
         if len(skills) >= 10:
             strengths.append(
@@ -553,7 +1079,7 @@ def detect_strengths(
     if ats_breakdown["achievements"] >= 15:
 
         strengths.append(
-            "Strong quantified achievements"
+            "Strong quantified engineering achievements"
         )
 
     if ats_breakdown["action_verbs"] >= 15:
@@ -576,23 +1102,25 @@ def detect_strengths(
 # Gap Detection
 # ─────────────────────────────────────────────────────────────────────────────
 
-def detect_skill_gaps(skills: list, role_data: Optional[dict] = None):
+def detect_skill_gaps(skills: list, role_data: Optional[dict] = None, resume_text: str = ""):
 
     gaps = []
-    skills_lower = {s.lower() for s in skills}
+    text_lower = (resume_text or "").lower()
 
     if role_data:
         for gs in role_data.get("gold_standard_skills", []):
-            if gs.lower() not in skills_lower:
-                gaps.append(f"Missing {gs}")
-        
-        for ct in role_data.get("common_toolchain", []):
-            if ct.lower() not in skills_lower:
-                gaps.append(f"Missing tool/tech: {ct}")
-                
+            if not skill_matches_benchmark(gs, skills, text_lower):
+                gaps.append(gs)
+
         for cc in role_data.get("core_concepts", []):
-            if cc.lower() not in skills_lower:
-                gaps.append(f"Missing concept: {cc}")
+            if not skill_matches_benchmark(cc, skills, text_lower):
+                gaps.append(cc)
+
+        for ct in role_data.get("common_toolchain", []):
+            if ct.strip().lower() in TRIVIAL_IDE_TOOLS:
+                continue
+            if not skill_matches_benchmark(ct, skills, text_lower):
+                gaps.append(ct)
                 
         if not gaps:
             gaps.append("Strong target role alignment")
@@ -611,10 +1139,10 @@ def detect_skill_gaps(skills: list, role_data: Optional[dict] = None):
                 "Missing Cloud/DevOps stack exposure"
             )
 
-        if "CI/CD" not in skills:
+        if not skill_matches_benchmark("CI/CD", skills, text_lower):
 
             gaps.append(
-                "No CI/CD tooling experience"
+                "CI/CD pipeline automation"
             )
 
         if not any(
@@ -628,13 +1156,13 @@ def detect_skill_gaps(skills: list, role_data: Optional[dict] = None):
         ):
 
             gaps.append(
-                "Missing database technologies"
+                "Relational or NoSQL database technologies"
             )
 
-        if "System Design" not in skills:
+        if not skill_matches_benchmark("System Design", skills, text_lower):
 
             gaps.append(
-                "No evidence of system design knowledge"
+                "System Design & scalability patterns"
             )
 
         if not gaps:
@@ -654,6 +1182,7 @@ def analyze_resume_deterministically(
     target_role: Optional[str] = None,
 ) -> dict:
 
+    raw_text = (text or "")[:MAX_TEXT_LENGTH].replace("\x00", " ").replace("\uf0b7", " ")
     text = clean_text(text)
 
     if is_garbage_text(text):
@@ -679,12 +1208,13 @@ def analyze_resume_deterministically(
 
     skills = extract_skills(text)
 
-    experience = estimate_experience(text)
+    experience = estimate_experience(raw_text)
 
     role_data = None
     if target_role:
+        role_lower = target_role.strip().lower()
         for item in load_rag_pipeline_data():
-            if item.get("role") == target_role:
+            if item.get("role", "").strip().lower() == role_lower:
                 role_data = item
                 break
 
@@ -699,19 +1229,11 @@ def analyze_resume_deterministically(
         experience,
         ats["breakdown"],
         role_data=role_data,
+        resume_text=text,
     )
 
-    gaps = detect_skill_gaps(skills, role_data=role_data)
-
-    rag_benchmarks = None
-    if target_role and role_data:
-        rag_benchmarks = {
-            "gold_standard_skills": role_data.get("gold_standard_skills", []),
-            "common_toolchain": role_data.get("common_toolchain", []),
-            "action_verbs": role_data.get("action_verbs", []),
-            "core_concepts": role_data.get("core_concepts", []),
-            "experience_benchmarks": role_data.get("experience_benchmarks", {}),
-        }
+    gaps = detect_skill_gaps(skills, role_data=role_data, resume_text=text)
+    rag_benchmarks = evaluate_rag_alignment(skills, role_data, text) if (target_role and role_data) else None
 
     return {
         "technical_skills": skills,

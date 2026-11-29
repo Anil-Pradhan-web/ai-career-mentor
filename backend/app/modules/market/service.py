@@ -24,31 +24,49 @@ from app.modules.auth.models import User
 from app.modules.market.schemas import MarketTrendsModel
 
 _MARKET_SYSTEM_PROMPT = """You are a Senior Tech Market Intelligence Analyst.
-Analyze the role, location, and market context, then return ONLY valid JSON matching this schema:
-{
-  "role": "<role>",
-  "location": "<location>",
-  "salary_range": {"min": null, "max": null, "formatted": "<salary range>"},
-  "market_trend": "High demand",
-  "hiring_volume": "Actively Hiring",
-  "hiring_companies": [{"name": "<company>", "hiring_volume": "Active openings"}],
-  "top_skills_freq": [{"skill": "<skill>", "frequency": 80}],
-  "summary": "2-3 sentence strategic market overview combining compensation benchmarks, hiring demand, and core tech stacks.",
-  "negotiation_tactics": [
-    "Anchor initial counter-offers 15-20% above base quotes using regional salary percentiles",
-    "Negotiate signing bonuses or early equity vesting cliffs when holding multiple offers",
-    "Highlight niche architectural competencies to push compensation toward the upper band"
-  ],
-  "emerging_signals": [
-    "Rapid adoption of AI-accelerated workflows and autonomous agents",
-    "Emphasis on distributed tracing, low-latency APIs, and cloud cost efficiency",
-    "Shift toward end-to-end containerized deployments and automated CI/CD ownership"
-  ]
-}
-Rules:
-- market_trend must be 'High demand', 'Stable demand', or 'Moderate demand'.
-- Output ONLY valid JSON.
-"""
+Normalize the provided market context without fabricating statistics or inventing companies/salaries. Return ONLY valid JSON."""
+
+
+def _normalize_market_enrichment(data: dict) -> dict:
+    """Normalize optional tactics/signals shapes cleanly without injecting canned boilerplate."""
+    result = dict(data)
+    raw_nt = result.get("negotiation_tactics")
+    if isinstance(raw_nt, list):
+        clean_items = [str(item).strip() for item in raw_nt if str(item).strip()]
+        if clean_items:
+            tactics = {}
+            if len(clean_items) > 0:
+                tactics["base_salary_leverage"] = clean_items[0]
+            if len(clean_items) > 1:
+                tactics["equity_and_bonuses"] = clean_items[1]
+            if len(clean_items) > 2:
+                tactics["counter_offer_playbook"] = clean_items[2]
+            result["negotiation_tactics"] = tactics or None
+        else:
+            result["negotiation_tactics"] = None
+    elif isinstance(raw_nt, dict):
+        cleaned = {k: v for k, v in raw_nt.items() if v}
+        result["negotiation_tactics"] = cleaned or None
+    else:
+        result["negotiation_tactics"] = None
+
+    raw_es = result.get("emerging_signals")
+    if isinstance(raw_es, list) and len(raw_es) > 0 and isinstance(raw_es[0], str):
+        converted = []
+        for idx, sig in enumerate(raw_es):
+            text = str(sig).strip()
+            if not text:
+                continue
+            converted.append({
+                "domain": text.split(":")[0].strip() if ":" in text else f"Signal {idx + 1}",
+                "growth_factor": None,
+                "recommended_focus": text.split(":", 1)[1].strip() if ":" in text else text,
+            })
+        result["emerging_signals"] = converted
+    elif not isinstance(raw_es, list):
+        result["emerging_signals"] = []
+
+    return result
 
 
 def run_market_agent(
@@ -58,87 +76,39 @@ def run_market_agent(
     provider: Optional[str] = None,
 ) -> dict:
     """
-    Market Intelligence Agent.
-
-    Takes deterministic market data and enriches it with LLM-formatted
-    summaries, trend narratives, and structured hiring company info.
-
-    Returns validated dict. Falls back to deterministic_data on failure.
+    Normalize retrieved market intelligence while strictly preserving live Tavily/Serper data.
+    Never overwrites live search metrics or injects canned mock/boilerplate strings.
     """
+    if deterministic_data.get("is_live") is False:
+        return _normalize_market_enrichment(deterministic_data)
+
+    # Live data already comes from the single search-grounded LLM pass in core/market/service.py;
+    # avoid making a redundant ungrounded second LLM call.
+    if deterministic_data.get("sources") or deterministic_data.get("top_skills_freq"):
+        return _normalize_market_enrichment(deterministic_data)
+
+    from app.core import llm_client
     user_content = (
         f"ROLE: {role}\n"
         f"LOCATION: {location}\n\n"
         f"DETERMINISTIC MARKET DATA:\n{json.dumps(deterministic_data, indent=2)}"
     )
-
-    from app.core import llm_client
     result = llm_client.run_market_agent(
         system_prompt=_MARKET_SYSTEM_PROMPT,
         user_content=user_content,
         response_model=MarketTrendsModel,
+        provider=provider,
     )
+    if hasattr(result, "model_dump"):
+        result = result.model_dump()
 
-    if not result:
-        logger.warning("Market agent returned no result — using deterministic fallback.")
-        result = deterministic_data
-
-    # Merge result back into a copy of deterministic_data so that we NEVER lose any fields
-    # like seniority, is_live, sources, summary, etc.
     final_result = {**deterministic_data}
     if isinstance(result, dict):
         for k, v in result.items():
             if v not in (None, "", [], {}):
                 final_result[k] = v
-            # Ensure summary is overwritten if the LLM produced one
-            if k == "summary" and v:
-                final_result["summary"] = v
-    else:
-        logger.warning("Market agent returned non-dict result.")
 
-    # Ensure rich negotiation tactics & emerging signals
-    if not final_result.get("negotiation_tactics"):
-        final_result["negotiation_tactics"] = {
-            "base_salary_leverage": f"Benchmark total compensation: For {role} roles in {location}, emphasize system performance metrics to negotiate top-of-band base salary.",
-            "equity_and_bonuses": "Equity & Variable leverage: Ask for performance-based milestone bonuses or early equity vesting cliffs during multi-offer negotiations.",
-            "counter_offer_playbook": "Counter-offer strategy: Always anchor initial counter-offers 15-20% above the initial recruiter offer using published market salary bands."
-        }
-    elif isinstance(final_result.get("negotiation_tactics"), list):
-        tactics_list = final_result["negotiation_tactics"]
-        final_result["negotiation_tactics"] = {
-            "base_salary_leverage": tactics_list[0] if len(tactics_list) > 0 else f"Negotiate base salary based on verified {role} market bands.",
-            "equity_and_bonuses": tactics_list[1] if len(tactics_list) > 1 else "Target sign-on and performance bonuses.",
-            "counter_offer_playbook": tactics_list[2] if len(tactics_list) > 2 else "Leverage competing opportunities strategically.",
-        }
-
-    if not final_result.get("emerging_signals"):
-        final_result["emerging_signals"] = [
-            {
-                "domain": f"AI-Accelerated Workflows ({role})",
-                "growth_factor": "+45% YoY",
-                "recommended_focus": "Integrate autonomous agents and LLM tooling into daily engineering workflows."
-            },
-            {
-                "domain": "Distributed Tracing & Observability",
-                "growth_factor": "+30% YoY",
-                "recommended_focus": "Master OpenTelemetry, Prometheus metrics, and sub-100ms latency tuning."
-            },
-            {
-                "domain": "Cloud-Native Infrastructure",
-                "growth_factor": "+25% YoY",
-                "recommended_focus": "Own containerized deployments and automated CI/CD pipeline verification."
-            }
-        ]
-    elif isinstance(final_result.get("emerging_signals"), list) and len(final_result["emerging_signals"]) > 0 and isinstance(final_result["emerging_signals"][0], str):
-        converted = []
-        for idx, sig in enumerate(final_result["emerging_signals"]):
-            converted.append({
-                "domain": sig.split(":")[0] if ":" in sig else f"Trend Signal {idx+1}",
-                "growth_factor": "+30% YoY",
-                "recommended_focus": sig.split(":")[1].strip() if ":" in sig else sig,
-            })
-        final_result["emerging_signals"] = converted
-
-    return final_result
+    return _normalize_market_enrichment(final_result)
 
 
 def get_config() -> dict:
@@ -199,12 +169,14 @@ async def get_trends(
         check_daily_limit(current_user.id, "market")
 
         data = await get_market_intelligence(role, location, provider, seniority)
-        # Enrich with structured negotiation tactics and emerging signals
-        data = run_market_agent(role, location, data, provider)
+        data = _normalize_market_enrichment(data)
 
-        save_market_analysis(db, current_user.id, role, location, data)
-        increment_usage(current_user.id, "market")
-        log_activity(db, current_user.id, f"Researched Market for {role}", "market")
+        if data.get("is_live"):
+            save_market_analysis(db, current_user.id, role, location, data)
+            increment_usage(current_user.id, "market")
+            log_activity(db, current_user.id, f"Researched Market for {role}", "market")
+        else:
+            logger.warning("market/trends returned unavailable state (is_live=False) — skipping quota charge.")
 
         return data
     except HTTPException:

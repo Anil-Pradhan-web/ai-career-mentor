@@ -3,8 +3,8 @@ Comprehensive test suite for Milestone 2: Unified Resilient AI Subsystem.
 
 Validates:
 1. CircuitBreaker: 3 states (CLOSED, OPEN, HALF_OPEN), failure threshold trip, recovery timeout, fast-rejection, probe recovery.
-2. UnifiedLLMClient: Primary Groq LPU, automatic OpenRouter failover on 429/5xx/timeouts/connection errors, streaming SSE, and metrics.
-3. RemoteEmbeddingsClient: OpenRouter embeddings API call and deterministic offline unit-vector fallback.
+- UnifiedLLMClient: Persistent async client with Groq LPU, automatic Google Gemini failover on 429/5xx/timeouts/connection errors, streaming SSE, and metrics.
+- RemoteEmbeddingsClient: Google Gemini embeddings API call and deterministic offline unit-vector fallback.
 4. VectorStore: ChromaDB wrapper and clean in-memory cosine similarity fallback (sync & async).
 5. Surgical hardening fixes: production SECRET_KEY whitespace enforcement, cache.pop, and rate_limit.pop.
 """
@@ -130,7 +130,7 @@ class TestUnifiedLLMClient:
     async def test_primary_groq_success(self):
         client = UnifiedLLMClient(
             groq_api_key="gsk_valid_key",
-            openrouter_api_key="sk-or-valid_key",
+            google_api_key="AIza-valid_key",
         )
         fake_response = httpx.Response(
             status_code=200,
@@ -152,27 +152,27 @@ class TestUnifiedLLMClient:
     async def test_failover_on_groq_429(self):
         client = UnifiedLLMClient(
             groq_api_key="gsk_valid_key",
-            openrouter_api_key="sk-or-valid_key",
+            google_api_key="AIza-valid_key",
         )
         groq_429 = httpx.Response(
             status_code=429,
             text="Rate limit exceeded",
             request=httpx.Request("POST", client.GROQ_BASE_URL),
         )
-        openrouter_200 = httpx.Response(
+        google_200 = httpx.Response(
             status_code=200,
-            json={"choices": [{"message": {"content": "OpenRouter failover text"}}]},
-            request=httpx.Request("POST", client.openrouter_url),
+            json={"choices": [{"message": {"content": "Google Gemini failover text"}}]},
+            request=httpx.Request("POST", client.google_url),
         )
 
         with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
-            mock_post.side_effect = [groq_429, openrouter_200]
+            mock_post.side_effect = [groq_429, google_200]
             result = await client.chat_completion([{"role": "user", "content": "Hi"}])
 
-            assert result == "OpenRouter failover text"
+            assert result == "Google Gemini failover text"
             assert mock_post.call_count == 2
             assert client.groq_breaker.failure_count == 1
-            assert client.openrouter_breaker.state == CircuitState.CLOSED
+            assert client.google_breaker.state == CircuitState.CLOSED
 
         await client.aclose()
 
@@ -180,24 +180,24 @@ class TestUnifiedLLMClient:
     async def test_failover_on_groq_503(self):
         client = UnifiedLLMClient(
             groq_api_key="gsk_valid_key",
-            openrouter_api_key="sk-or-valid_key",
+            google_api_key="AIza-valid_key",
         )
         groq_503 = httpx.Response(
             status_code=503,
             text="Service Unavailable",
             request=httpx.Request("POST", client.GROQ_BASE_URL),
         )
-        openrouter_200 = httpx.Response(
+        google_200 = httpx.Response(
             status_code=200,
-            json={"choices": [{"message": {"content": "OpenRouter from 503"}}]},
-            request=httpx.Request("POST", client.openrouter_url),
+            json={"choices": [{"message": {"content": "Google Gemini from 503"}}]},
+            request=httpx.Request("POST", client.google_url),
         )
 
         with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
-            mock_post.side_effect = [groq_503, openrouter_200]
+            mock_post.side_effect = [groq_503, google_200]
             result = await client.chat_completion([{"role": "user", "content": "Hi"}])
 
-            assert result == "OpenRouter from 503"
+            assert result == "Google Gemini from 503"
             assert mock_post.call_count == 2
 
         await client.aclose()
@@ -206,22 +206,22 @@ class TestUnifiedLLMClient:
     async def test_failover_on_groq_timeout(self):
         client = UnifiedLLMClient(
             groq_api_key="gsk_valid_key",
-            openrouter_api_key="sk-or-valid_key",
+            google_api_key="AIza-valid_key",
         )
-        openrouter_200 = httpx.Response(
+        google_200 = httpx.Response(
             status_code=200,
-            json={"choices": [{"message": {"content": "OpenRouter from timeout"}}]},
-            request=httpx.Request("POST", client.openrouter_url),
+            json={"choices": [{"message": {"content": "Google Gemini from timeout"}}]},
+            request=httpx.Request("POST", client.google_url),
         )
 
         with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
             mock_post.side_effect = [
                 httpx.ReadTimeout("Groq timed out", request=httpx.Request("POST", client.GROQ_BASE_URL)),
-                openrouter_200,
+                google_200,
             ]
             result = await client.chat_completion([{"role": "user", "content": "Hi"}])
 
-            assert result == "OpenRouter from timeout"
+            assert result == "Google Gemini from timeout"
             assert mock_post.call_count == 2
 
         await client.aclose()
@@ -230,22 +230,22 @@ class TestUnifiedLLMClient:
     async def test_failover_on_groq_connection_error(self):
         client = UnifiedLLMClient(
             groq_api_key="gsk_valid_key",
-            openrouter_api_key="sk-or-valid_key",
+            google_api_key="AIza-valid_key",
         )
-        openrouter_200 = httpx.Response(
+        google_200 = httpx.Response(
             status_code=200,
-            json={"choices": [{"message": {"content": "OpenRouter from connect error"}}]},
-            request=httpx.Request("POST", client.openrouter_url),
+            json={"choices": [{"message": {"content": "Google Gemini from connect error"}}]},
+            request=httpx.Request("POST", client.google_url),
         )
 
         with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
             mock_post.side_effect = [
                 httpx.ConnectError("Groq unreachable", request=httpx.Request("POST", client.GROQ_BASE_URL)),
-                openrouter_200,
+                google_200,
             ]
             result = await client.chat_completion([{"role": "user", "content": "Hi"}])
 
-            assert result == "OpenRouter from connect error"
+            assert result == "Google Gemini from connect error"
             assert mock_post.call_count == 2
 
         await client.aclose()
@@ -254,26 +254,26 @@ class TestUnifiedLLMClient:
     async def test_bypasses_groq_when_groq_breaker_open(self):
         client = UnifiedLLMClient(
             groq_api_key="gsk_valid_key",
-            openrouter_api_key="sk-or-valid_key",
+            google_api_key="AIza-valid_key",
         )
         for _ in range(3):
             client.groq_breaker.record_failure()
         assert client.groq_breaker.state == CircuitState.OPEN
 
-        openrouter_200 = httpx.Response(
+        google_200 = httpx.Response(
             status_code=200,
-            json={"choices": [{"message": {"content": "Direct to OpenRouter"}}]},
-            request=httpx.Request("POST", client.openrouter_url),
+            json={"choices": [{"message": {"content": "Direct to Google Gemini"}}]},
+            request=httpx.Request("POST", client.google_url),
         )
 
         with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
-            mock_post.return_value = openrouter_200
+            mock_post.return_value = google_200
             result = await client.chat_completion([{"role": "user", "content": "Hi"}])
 
-            assert result == "Direct to OpenRouter"
+            assert result == "Direct to Google Gemini"
             assert mock_post.call_count == 1
             call_url = str(mock_post.call_args[0][0])
-            assert "openrouter" in call_url
+            assert "generativelanguage.googleapis.com" in call_url
 
         await client.aclose()
 
@@ -281,21 +281,22 @@ class TestUnifiedLLMClient:
     async def test_raises_when_all_providers_fail(self):
         client = UnifiedLLMClient(
             groq_api_key="gsk_valid_key",
-            openrouter_api_key="sk-or-valid_key",
+            google_api_key="AIza-valid_key",
+            google_model="gemini-2.5-flash",
         )
         groq_500 = httpx.Response(
             status_code=500,
             text="Groq crash",
             request=httpx.Request("POST", client.GROQ_BASE_URL),
         )
-        or_500 = httpx.Response(
+        google_500 = httpx.Response(
             status_code=500,
-            text="OpenRouter crash",
-            request=httpx.Request("POST", client.openrouter_url),
+            text="Google Gemini crash",
+            request=httpx.Request("POST", client.google_url),
         )
 
         with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
-            mock_post.side_effect = [groq_500, or_500]
+            mock_post.side_effect = [groq_500, google_500]
             with pytest.raises(RuntimeError, match="All LLM providers failed"):
                 await client.chat_completion([{"role": "user", "content": "Hi"}])
 
@@ -330,10 +331,10 @@ class TestUnifiedLLMClient:
         await client.aclose()
 
     @pytest.mark.asyncio
-    async def test_streaming_failover_to_openrouter(self):
+    async def test_streaming_failover_to_google(self):
         client = UnifiedLLMClient(
             groq_api_key="gsk_valid_key",
-            openrouter_api_key="sk-or-valid_key",
+            google_api_key="AIza-valid_key",
         )
 
         class FailingGroqStream:
@@ -345,18 +346,7 @@ class TestUnifiedLLMClient:
             async def aread(self):
                 return b"Groq overloaded"
 
-        class WorkingOpenRouterStream:
-            status_code = 200
-            async def __aenter__(self):
-                return self
-            async def __aexit__(self, *args):
-                pass
-            async def aiter_lines(self):
-                yield 'data: {"choices": [{"delta": {"content": "Fallback stream"斗}}\n'
-                yield "data: [DONE]\n"
-
-        # Correct chunk json
-        class SafeWorkingOpenRouterStream:
+        class SafeWorkingGoogleStream:
             status_code = 200
             async def __aenter__(self):
                 return self
@@ -369,7 +359,7 @@ class TestUnifiedLLMClient:
         with patch.object(
             httpx.AsyncClient,
             "stream",
-            side_effect=[FailingGroqStream(), SafeWorkingOpenRouterStream()],
+            side_effect=[FailingGroqStream(), SafeWorkingGoogleStream()],
         ):
             chunks = []
             async for token in client.stream_chat_completion([{"role": "user", "content": "Hi"}]):
@@ -419,12 +409,12 @@ class TestRemoteEmbeddingsClient:
 
     @pytest.mark.asyncio
     async def test_remote_embedding_success(self):
-        client = RemoteEmbeddingsClient(api_key="sk-or-real-key")
+        client = RemoteEmbeddingsClient(api_key="AIza-real-key")
         fake_vector = [0.123] * 1536
         fake_resp = httpx.Response(
             status_code=200,
             json={"data": [{"embedding": fake_vector}]},
-            request=httpx.Request("POST", "https://openrouter.ai/api/v1/embeddings"),
+            request=httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/openai/embeddings"),
         )
 
         with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
@@ -438,11 +428,11 @@ class TestRemoteEmbeddingsClient:
 
     @pytest.mark.asyncio
     async def test_remote_embedding_fallback_on_api_error(self):
-        client = RemoteEmbeddingsClient(api_key="sk-or-real-key")
+        client = RemoteEmbeddingsClient(api_key="AIza-real-key")
         fake_resp = httpx.Response(
             status_code=500,
             text="Internal Error",
-            request=httpx.Request("POST", "https://openrouter.ai/api/v1/embeddings"),
+            request=httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/openai/embeddings"),
         )
 
         with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as mock_post:
@@ -592,8 +582,8 @@ class TestSurgicalHardeningFixes:
     def test_embeddings_client_alias_and_chroma_protocol_name(self):
         assert EmbeddingsClient is RemoteEmbeddingsClient
         client = EmbeddingsClient(api_key="")
-        assert str(client.name) == "openai/text-embedding-3-small"
-        assert client.name() == "openai/text-embedding-3-small"
+        assert str(client.name) == "gemini-embedding-001"
+        assert client.name() == "gemini-embedding-001"
 
     def test_vector_store_duplicate_id_update_in_place(self):
         vs = VectorStore(collection_name="test_dedup", force_mock=True)
@@ -610,7 +600,7 @@ class TestSurgicalHardeningFixes:
 
     @pytest.mark.asyncio
     async def test_stream_sse_empty_and_metadata_chunks_handled_safely(self):
-        client = UnifiedLLMClient(groq_api_key="gsk_test", openrouter_api_key="sk-or-test")
+        client = UnifiedLLMClient(groq_api_key="gsk_test", google_api_key="AIza-test")
 
         class MockSSEStream:
             status_code = 200
@@ -639,7 +629,7 @@ class TestSurgicalHardeningFixes:
 
     @pytest.mark.asyncio
     async def test_stream_mid_stream_failure_does_not_restart_failover(self):
-        client = UnifiedLLMClient(groq_api_key="gsk_test", openrouter_api_key="sk-or-test")
+        client = UnifiedLLMClient(groq_api_key="gsk_test", google_api_key="AIza-test")
 
         class MockFailingStream:
             status_code = 200

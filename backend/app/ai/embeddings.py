@@ -17,7 +17,7 @@ class CallableModelName(str):
 
 class RemoteEmbeddingsClient:
     """
-    Client for OpenRouter remote embeddings (openai/text-embedding-3-small).
+    Client for Google Gemini remote embeddings (gemini-embedding-001).
     Features a persistent async HTTP client, ChromaDB protocol compliance,
     and deterministic term-overlap offline fallback.
     """
@@ -30,9 +30,9 @@ class RemoteEmbeddingsClient:
         timeout: float = 30.0,
         dim: int = 1536,
     ):
-        self.api_key = api_key if api_key is not None else settings.OPENROUTER_API_KEY
-        self.base_url = (base_url or settings.OPENROUTER_BASE_URL or "https://openrouter.ai/api/v1").rstrip("/")
-        self.model = model or settings.OPENROUTER_EMBEDDING_MODEL or "openai/text-embedding-3-small"
+        self.api_key = api_key if api_key is not None else settings.GOOGLE_API_KEY
+        self.base_url = (base_url or settings.GOOGLE_BASE_URL or "https://generativelanguage.googleapis.com/v1beta/openai").rstrip("/")
+        self.model = model or settings.GOOGLE_EMBEDDING_MODEL or "gemini-embedding-001"
         self.name = CallableModelName(self.model)
         self.timeout = timeout
         self.dim = dim
@@ -89,7 +89,7 @@ class RemoteEmbeddingsClient:
 
     async def get_embeddings(self, texts: List[str]) -> List[List[float]]:
         """
-        Retrieve embeddings for a list of texts via OpenRouter, falling back to
+        Retrieve embeddings for a list of texts via Google Gemini, falling back to
         deterministic local vectors if offline, unconfigured, or failing.
         """
         if not texts:
@@ -106,8 +106,6 @@ class RemoteEmbeddingsClient:
                 headers={
                     "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json",
-                    "HTTP-Referer": "https://ai-career-mentor.vercel.app",
-                    "X-Title": "AI Career Mentor",
                 },
                 json={
                     "model": self.model,
@@ -121,7 +119,7 @@ class RemoteEmbeddingsClient:
                     return [item["embedding"] for item in items]
             
             logger.warning(
-                f"[embeddings] OpenRouter returned HTTP {response.status_code}. "
+                f"[embeddings] Google Gemini returned HTTP {response.status_code}. "
                 "Falling back to deterministic embeddings."
             )
             return [self._deterministic_embedding(t) for t in texts]

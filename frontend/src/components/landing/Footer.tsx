@@ -8,20 +8,21 @@ export default function Footer() {
   };
 
   return (
-    <footer style={{ borderTop: "1px solid var(--border-subtle)", background: "var(--bg-base)" }}>
-      <div className="max-w-7xl mx-auto px-6 py-5">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-6">
+    <footer className="border-t border-slate-800 bg-[#080C14]">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-4">
           {/* Left: Logo + System Status */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             <Link to="/" className="flex items-center gap-2 no-underline">
-              <img src="/icon.svg" alt="CareerMentor.ai" className="w-6 h-6 object-contain shrink-0" />
-              <span className="font-display font-bold text-xs" style={{ color: "var(--fg-primary)" }}>
-                CareerMentor<span style={{ color: "var(--brand)" }}>.ai</span>
+              <img src="/icon.svg" alt="CareerMentor.ai" className="w-5 h-5 object-contain shrink-0" />
+              <span className="font-display font-semibold text-xs text-slate-200">
+                CareerMentor<span className="text-blue-400">.ai</span>
               </span>
             </Link>
+            <span className="text-slate-600 text-xs">·</span>
             <div className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: "#10b981" }} />
-              <span className="text-[9px] font-bold uppercase tracking-wider" style={{ color: "#10b981" }}>All Systems Operational</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="text-[10px] font-medium text-emerald-400 uppercase tracking-wider">All Systems Operational</span>
             </div>
           </div>
 
@@ -29,7 +30,6 @@ export default function Footer() {
           <div className="flex items-center gap-5 flex-wrap justify-center">
             {[
               { label: "Features", href: "#features" },
-              { label: "How It Works", href: "#how-it-works" },
               { label: "Pricing", href: "#pricing" },
               { label: "FAQ", href: "#faq" },
             ].map((link) => (
@@ -37,8 +37,7 @@ export default function Footer() {
                 key={link.label}
                 href={link.href}
                 onClick={(e) => { e.preventDefault(); scrollTo(link.href); }}
-                className="text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer hover:underline"
-                style={{ color: "var(--fg-muted)" }}
+                className="text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
               >
                 {link.label}
               </a>
@@ -46,20 +45,13 @@ export default function Footer() {
           </div>
 
           {/* Right: Copyright + Builder */}
-          <div className="flex items-center gap-3">
-            <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--fg-muted)" }}>
-              &copy; 2026
-            </span>
+          <div className="flex items-center gap-3 text-xs text-slate-400">
+            <span>&copy; 2026</span>
             <a
               href="https://my-portfolio-anil.vercel.app/"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded transition-all"
-              style={{
-                color: "var(--fg-secondary)",
-                background: "var(--bg-muted)",
-                border: "1px solid var(--border-default)"
-              }}
+              className="text-xs text-slate-400 hover:text-slate-200 transition-colors"
             >
               Built by Anil Pradhan &rarr;
             </a>

@@ -4,12 +4,10 @@ Tier 4: Real-World Scenarios, Health Smoke Checks & Resource Integrity.
 Tests deployment readiness and smoke health checks:
   1. Root endpoint (`/`) and Render keep-alive cron (`/ping`)
   2. Health check endpoint (`/health`) with deep diagnostic payload verification
-  3. Curated resources integrity validation script (`backend/scripts/validate_resources.py`)
+  3. Resume benchmark data integrity (`resume_rag_pipeline.json`)
   4. Real-world multi-feature lifecycle and rate limit boundary scenario
 """
 import json
-import subprocess
-import sys
 from pathlib import Path
 import pytest
 from unittest.mock import patch
@@ -57,25 +55,6 @@ class TestHealthAndDiagnostics:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class TestResourceIntegrity:
-    def test_curated_resources_file_exists_and_valid(self):
-        """curated_resources.json exists and contains 102 validated resources."""
-        backend_dir = Path(__file__).resolve().parent.parent.parent
-        data_file = backend_dir / "app" / "data" / "curated_resources.json"
-        assert data_file.exists(), f"Missing resource file at {data_file}"
-
-        with open(data_file, "r", encoding="utf-8") as f:
-            resources = json.load(f)
-
-        assert isinstance(resources, list)
-        assert len(resources) == 102
-
-        required_keys = {"topic", "title", "article_url", "github_url", "doc_url"}
-        for idx, item in enumerate(resources):
-            missing = required_keys - set(item.keys())
-            assert not missing, f"Item {idx} missing fields: {missing}"
-            for k in required_keys:
-                assert item[k], f"Item {idx} has empty field '{k}'"
-
     def test_resume_rag_pipeline_file_exists_and_valid(self):
         """resume_rag_pipeline.json exists and contains gold-standard role benchmarks."""
         backend_dir = Path(__file__).resolve().parent.parent.parent
@@ -89,22 +68,6 @@ class TestResourceIntegrity:
         assert len(pipeline_data) > 0
         roles = [item["role"] for item in pipeline_data if "role" in item]
         assert "Full Stack Developer" in roles or "Backend Developer" in roles or len(roles) >= 5
-
-    def test_validate_resources_script_via_cli(self):
-        """Executes validate_resources.py --skip-network and asserts clean exit code 0."""
-        backend_dir = Path(__file__).resolve().parent.parent.parent
-        script_path = backend_dir / "scripts" / "validate_resources.py"
-        assert script_path.exists(), f"Missing validation script at {script_path}"
-
-        result = subprocess.run(
-            [sys.executable, str(script_path), "--skip-network"],
-            capture_output=True,
-            text=True,
-            cwd=str(backend_dir.parent)
-        )
-        assert result.returncode == 0, f"Script failed with output:\n{result.stderr}\n{result.stdout}"
-        assert "Schema / local validation: OK" in result.stdout
-        assert "Total resources: 102" in result.stdout
 
 
 # ─────────────────────────────────────────────────────────────────────────────

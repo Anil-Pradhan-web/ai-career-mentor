@@ -2,7 +2,7 @@
 Tier 2: Boundary & Corner Cases (Failure Injections & Resilience).
 
 Tests edge cases, failure recovery, and boundary limits:
-  1. LLM failover on HTTP 429 / HTTP 500 (Groq -> OpenRouter)
+  1. LLM failover on HTTP 429 / HTTP 500 (Groq -> Google Gemini)
   2. Circuit breaker OPEN states, fast rejection, and recovery probing
   3. Edge-TTS concurrency semaphore, truncation limits, and short input handling
   4. Daily rate limiting HTTP 429 responses and multi-day cooldown gap locks
@@ -32,10 +32,10 @@ from app.core.voice import voice_engine
 # ─────────────────────────────────────────────────────────────────────────────
 
 class TestLLMFailoverAndResilience:
-    def test_llm_failover_from_groq_429_to_openrouter(self, monkeypatch):
-        """When Groq throws 429 rate limit exceeded, call_llm falls over to OpenRouter."""
+    def test_llm_failover_from_groq_429_to_google(self, monkeypatch):
+        """When Groq throws 429 rate limit exceeded, call_llm falls over to Google Gemini."""
         monkeypatch.setattr("app.agents.registry.settings.GROQ_API_KEY", "mock-groq-key")
-        monkeypatch.setattr("app.agents.registry.settings.OPENROUTER_API_KEY", "mock-openrouter-key")
+        monkeypatch.setattr("app.agents.registry.settings.GOOGLE_API_KEY", "mock-google-key")
 
         call_order = []
 
@@ -43,12 +43,12 @@ class TestLLMFailoverAndResilience:
             call_order.append("groq")
             raise Exception("429 rate_limit_exceeded: Please try again in 1.0s")
 
-        def mock_call_openrouter(*args, **kwargs):
-            call_order.append("openrouter")
-            return '{"status": "recovered via openrouter"}', 50, 100
+        def mock_call_google(*args, **kwargs):
+            call_order.append("google")
+            return '{"status": "recovered via google"}', 50, 100
 
         monkeypatch.setattr("app.agents.registry._call_groq", mock_call_groq)
-        monkeypatch.setattr("app.agents.registry._call_openrouter", mock_call_openrouter)
+        monkeypatch.setattr("app.agents.registry._call_google", mock_call_google)
         monkeypatch.setattr("time.sleep", lambda s: None) # skip sleep
 
         result = call_llm(
@@ -56,14 +56,14 @@ class TestLLMFailoverAndResilience:
             user_content="Test prompt",
             provider="groq"
         )
-        assert json.loads(result) == {"status": "recovered via openrouter"}
+        assert json.loads(result) == {"status": "recovered via google"}
         assert "groq" in call_order
-        assert "openrouter" in call_order
+        assert "google" in call_order
 
-    def test_llm_failover_from_groq_500_to_openrouter(self, monkeypatch):
-        """When Groq throws a 500 server error, call_llm fails over to OpenRouter."""
+    def test_llm_failover_from_groq_500_to_google(self, monkeypatch):
+        """When Groq throws a 500 server error, call_llm fails over to Google Gemini."""
         monkeypatch.setattr("app.agents.registry.settings.GROQ_API_KEY", "mock-groq-key")
-        monkeypatch.setattr("app.agents.registry.settings.OPENROUTER_API_KEY", "mock-openrouter-key")
+        monkeypatch.setattr("app.agents.registry.settings.GOOGLE_API_KEY", "mock-google-key")
 
         call_order = []
 
@@ -71,12 +71,12 @@ class TestLLMFailoverAndResilience:
             call_order.append("groq")
             raise Exception("500 Internal Server Error: Groq cluster overloaded")
 
-        def mock_call_openrouter(*args, **kwargs):
-            call_order.append("openrouter")
-            return '{"response": "openrouter success"}', 40, 80
+        def mock_call_google(*args, **kwargs):
+            call_order.append("google")
+            return '{"response": "google success"}', 40, 80
 
         monkeypatch.setattr("app.agents.registry._call_groq", mock_call_groq)
-        monkeypatch.setattr("app.agents.registry._call_openrouter", mock_call_openrouter)
+        monkeypatch.setattr("app.agents.registry._call_google", mock_call_google)
         monkeypatch.setattr("time.sleep", lambda s: None)
 
         result = call_llm(
@@ -84,10 +84,10 @@ class TestLLMFailoverAndResilience:
             user_content="Prompt",
             provider="groq"
         )
-        assert json.loads(result) == {"response": "openrouter success"}
+        assert json.loads(result) == {"response": "google success"}
         assert "groq" in call_order
-        assert "openrouter" in call_order
-        assert call_order[-1] == "openrouter"
+        assert "google" in call_order
+        assert call_order[-1] == "google"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -98,7 +98,7 @@ class TestCircuitBreakerStates:
     def test_circuit_breaker_trips_to_open_after_threshold_failures(self, monkeypatch):
         """Circuit breaker opens after _CB_FAIL_THRESHOLD consecutive failures across all providers."""
         monkeypatch.setattr("app.agents.registry.settings.GROQ_API_KEY", "mock-groq-key")
-        monkeypatch.setattr("app.agents.registry.settings.OPENROUTER_API_KEY", "mock-openrouter-key")
+        monkeypatch.setattr("app.agents.registry.settings.GOOGLE_API_KEY", "mock-google-key")
 
         _reset_circuit_breaker()
         from app.agents.registry import _get_circuit_breaker
@@ -108,7 +108,7 @@ class TestCircuitBreakerStates:
             raise Exception("Remote provider connection timed out")
 
         monkeypatch.setattr("app.agents.registry._call_groq", mock_failing_dispatch)
-        monkeypatch.setattr("app.agents.registry._call_openrouter", mock_failing_dispatch)
+        monkeypatch.setattr("app.agents.registry._call_google", mock_failing_dispatch)
         monkeypatch.setattr("time.sleep", lambda s: None)
 
         # Trigger failures up to the threshold
@@ -117,7 +117,7 @@ class TestCircuitBreakerStates:
 
         # Circuit breaker should now be OPEN for providers
         assert _get_circuit_breaker("groq")["disabled_until"] > time.time()
-        assert _get_circuit_breaker("openrouter")["disabled_until"] > time.time()
+        assert _get_circuit_breaker("google")["disabled_until"] > time.time()
 
     def test_circuit_breaker_fast_rejection_when_open(self, monkeypatch):
         """When circuit breaker is OPEN, call_llm immediately returns None without calling provider."""
@@ -129,7 +129,7 @@ class TestCircuitBreakerStates:
             return "{}", 0, 0
 
         monkeypatch.setattr("app.agents.registry._call_groq", mock_dispatch)
-        monkeypatch.setattr("app.agents.registry._call_openrouter", mock_dispatch)
+        monkeypatch.setattr("app.agents.registry._call_google", mock_dispatch)
 
         result = call_llm("system", "content")
         assert result is None
@@ -138,7 +138,7 @@ class TestCircuitBreakerStates:
     def test_circuit_breaker_recovery_probe_after_timeout(self, monkeypatch):
         """When disabled_until passes, the circuit enters half-open and restores on success."""
         monkeypatch.setattr("app.agents.registry.settings.GROQ_API_KEY", "mock-groq-key")
-        monkeypatch.setattr("app.agents.registry.settings.OPENROUTER_API_KEY", "mock-openrouter-key")
+        monkeypatch.setattr("app.agents.registry.settings.GOOGLE_API_KEY", "mock-google-key")
 
         # Simulate timer expiration
         from app.agents.registry import _get_circuit_breaker

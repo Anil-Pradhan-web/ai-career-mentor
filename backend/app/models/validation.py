@@ -173,7 +173,7 @@ class LinkedInStrategyModel(BaseModel):
     profile_density_advice: str = ""
     certifications: List[Any] = []  # Accept str or dict from LLM
     outreach_templates: List[Dict[str, str]] = []
-    featured_post_draft: Optional[str] = ""
+    featured_post_draft: Optional[Any] = ""
 
     @field_validator("outreach_templates", mode="before")
     @classmethod
@@ -194,8 +194,16 @@ class LinkedInStrategyModel(BaseModel):
 
     @field_validator("featured_post_draft", mode="before")
     @classmethod
-    def normalise_featured_post_draft(cls, v: Any) -> str:
-        return str(v) if v is not None else ""
+    def normalise_featured_post_draft(cls, v: Any) -> Any:
+        if v is None:
+            return ""
+        if isinstance(v, dict):
+            return {
+                str(k): str(val)
+                for k, val in v.items()
+                if val is not None and str(val).strip()
+            }
+        return str(v)
 
     @field_validator("certifications", mode="before")
     @classmethod
@@ -248,7 +256,6 @@ class RoadmapWeekModel(BaseModel):
     completed: Optional[bool] = False
     project_milestones: List[str] = []
     interview_prep_questions: List[Dict[str, str]] = []
-    curated_resources: List[Dict[str, str]] = []
 
     @field_validator("project_milestones", mode="before")
     @classmethod
@@ -279,23 +286,6 @@ class RoadmapWeekModel(BaseModel):
                 })
             elif isinstance(item, str):
                 res.append({"question": item, "answer_hint": "Focus on core architectural principles and trade-offs."})
-        return res
-
-    @field_validator("curated_resources", mode="before")
-    @classmethod
-    def normalise_curated_resources(cls, v: Any) -> List[Dict[str, str]]:
-        if not isinstance(v, list):
-            return []
-        res = []
-        for item in v:
-            if isinstance(item, dict):
-                res.append({
-                    "title": str(item.get("title") or item.get("name") or "Official Documentation"),
-                    "type": str(item.get("type") or "guide"),
-                    "url": str(item.get("url") or item.get("link") or ""),
-                })
-            elif isinstance(item, str):
-                res.append({"title": item, "type": "resource", "url": ""})
         return res
 
 

@@ -123,8 +123,6 @@ _in_memory_metrics: Dict[str, Any] = {
     "error_logs": [],         # list of dicts {timestamp, message, traceback}
     "total_users": 0,
     "total_cost_groq": 0.0,
-    "total_cost_nvidia": 0.0,
-    "total_cost_openrouter": 0.0,
     "total_cost_google": 0.0,
 }
 
@@ -134,8 +132,6 @@ def track_llm_call(provider: str, latency: float, input_tokens: int, output_toke
     # Approximate pricing per 1M tokens (in USD)
     pricing = {
         "groq": {"input": 0.59, "output": 0.79},
-        "nvidia": {"input": 0.70, "output": 0.70},
-        "openrouter": {"input": 0.0, "output": 0.0},
         "google": {"input": 0.075, "output": 0.30},
         "gemini": {"input": 0.075, "output": 0.30},
     }
@@ -204,8 +200,6 @@ def track_llm_call(provider: str, latency: float, input_tokens: int, output_toke
                 analytics.groq_cost = (analytics.groq_cost or 0.0) + cost
             elif p_name == "nvidia":
                 analytics.nvidia_cost = (analytics.nvidia_cost or 0.0) + cost
-            elif p_name == "openrouter":
-                analytics.openrouter_cost = (analytics.openrouter_cost or 0.0) + cost
             elif p_name in ("google", "gemini"):
                 analytics.google_cost = (analytics.google_cost or 0.0) + cost
 
@@ -449,7 +443,6 @@ def sync_redis_to_postgres(db: Session) -> None:
         # Fetch provider specific costs from Redis
         groq_cost = float(redis_client.get(f"metrics:cost:groq:{today_str}") or 0.0)
         nvidia_cost = float(redis_client.get(f"metrics:cost:nvidia:{today_str}") or 0.0)
-        openrouter_cost = float(redis_client.get(f"metrics:cost:openrouter:{today_str}") or 0.0)
         google_cost = float(redis_client.get(f"metrics:cost:google:{today_str}") or 0.0)
     except Exception as e:
         logger.error(f"Failed to fetch Redis rollup values: {e}")
@@ -469,7 +462,6 @@ def sync_redis_to_postgres(db: Session) -> None:
         analytics.error_count = errors
         analytics.groq_cost = groq_cost
         analytics.nvidia_cost = nvidia_cost
-        analytics.openrouter_cost = openrouter_cost
         analytics.google_cost = google_cost
 
         db.commit()

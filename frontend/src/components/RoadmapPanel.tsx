@@ -2,9 +2,8 @@ import React, { useState, useEffect } from "react";
 import { Roadmap } from "@/types";
 import ReactMarkdown from "react-markdown";
 import {
-    CheckCircle2, Circle, Clock, Lightbulb, Terminal, Award, FileText,
-    BookOpen, Search, Check, HelpCircle, BookmarkCheck, ChevronDown, ChevronUp,
-    ExternalLink
+    CheckCircle2, Circle, Clock, Lightbulb, Terminal, Award,
+    BookOpen, Search, Check, HelpCircle, BookmarkCheck, ChevronDown, ChevronUp
 } from "lucide-react";
 import { toggleRoadmapWeek } from "@/services/api";
 import { toast } from "react-hot-toast";
@@ -44,149 +43,13 @@ const safeString = (val: unknown): string => {
 };
 
 export const getPracticeSearchUrl = (topic: string, skillGap?: string): string => {
-    const combined = `${topic} ${skillGap || ""}`.toLowerCase();
     const cleanTopic = topic.replace(/^week\s*\d+\s*[:\-]\s*/i, "").trim();
-
-    // 1. Data Structures & Algorithms / Problem Solving
-    if (
-        combined.includes("dsa") ||
-        combined.includes("algo") ||
-        combined.includes("algorithm") ||
-        combined.includes("data structure") ||
-        combined.includes("leetcode") ||
-        combined.includes("binary tree") ||
-        combined.includes("graph") ||
-        combined.includes("dynamic programming") ||
-        combined.includes("recursion") ||
-        combined.includes("sorting") ||
-        combined.includes("array") ||
-        combined.includes("linked list") ||
-        combined.includes("stack") ||
-        combined.includes("queue") ||
-        combined.includes("heap") ||
-        combined.includes("hash map") ||
-        combined.includes("hash table") ||
-        combined.includes("problem solving")
-    ) {
-        return `https://www.google.com/search?q=${encodeURIComponent(
-            `${cleanTopic} practice problems (site:leetcode.com OR site:hackerrank.com OR site:geeksforgeeks.org)`
-        )}`;
-    }
-
-    // 2. SQL & Databases
-    if (
-        combined.includes("sql") ||
-        combined.includes("database") ||
-        combined.includes("postgres") ||
-        combined.includes("mysql") ||
-        combined.includes("mongodb") ||
-        combined.includes("redis") ||
-        combined.includes("query optimization") ||
-        combined.includes("indexing") ||
-        combined.includes("schema") ||
-        combined.includes("nosql")
-    ) {
-        return `https://www.google.com/search?q=${encodeURIComponent(
-            `${cleanTopic} practice exercises problems (site:leetcode.com OR site:hackerrank.com OR site:sqlzoo.net OR site:geeksforgeeks.org)`
-        )}`;
-    }
-
-    // 3. System Design & Distributed Systems & Architecture
-    if (
-        combined.includes("system design") ||
-        combined.includes("architecture") ||
-        combined.includes("microservice") ||
-        combined.includes("distributed system") ||
-        combined.includes("scalability") ||
-        combined.includes("caching") ||
-        combined.includes("load balancing") ||
-        combined.includes("kafka") ||
-        combined.includes("rabbitmq") ||
-        combined.includes("event driven") ||
-        combined.includes("api design") ||
-        combined.includes("rest api") ||
-        combined.includes("grpc")
-    ) {
-        return `https://www.google.com/search?q=${encodeURIComponent(
-            `${cleanTopic} system design scenario interview problems (site:github.com OR site:geeksforgeeks.org OR site:educative.io)`
-        )}`;
-    }
-
-    // 4. DevOps, Cloud, CI/CD, Infrastructure & Testing
-    if (
-        combined.includes("docker") ||
-        combined.includes("kubernetes") ||
-        combined.includes("ci/cd") ||
-        combined.includes("devops") ||
-        combined.includes("aws") ||
-        combined.includes("azure") ||
-        combined.includes("gcp") ||
-        combined.includes("cloud") ||
-        combined.includes("terraform") ||
-        combined.includes("linux") ||
-        combined.includes("testing") ||
-        combined.includes("pytest") ||
-        combined.includes("jest") ||
-        combined.includes("integration test")
-    ) {
-        return `https://www.google.com/search?q=${encodeURIComponent(
-            `${cleanTopic} hands-on lab exercises practice questions (site:github.com OR site:geeksforgeeks.org OR site:medium.com)`
-        )}`;
-    }
-
-    // 5. Frontend & UI
-    if (
-        combined.includes("react") ||
-        combined.includes("frontend") ||
-        combined.includes("front-end") ||
-        combined.includes("javascript") ||
-        combined.includes("typescript") ||
-        combined.includes("css") ||
-        combined.includes("html") ||
-        combined.includes("next.js") ||
-        combined.includes("vue") ||
-        combined.includes("ui component")
-    ) {
-        return `https://www.google.com/search?q=${encodeURIComponent(
-            `${cleanTopic} practice coding challenges interview questions (site:greatfrontend.com OR site:frontendeval.com OR site:geeksforgeeks.org OR site:github.com)`
-        )}`;
-    }
-
-    // 6. Machine Learning, AI, Data Science
-    if (
-        combined.includes("machine learning") ||
-        combined.includes("deep learning") ||
-        combined.includes("nlp") ||
-        combined.includes("data science") ||
-        combined.includes("pytorch") ||
-        combined.includes("tensorflow") ||
-        combined.includes("llm") ||
-        combined.includes("langchain")
-    ) {
-        return `https://www.google.com/search?q=${encodeURIComponent(
-            `${cleanTopic} practice problems coding challenges (site:kaggle.com OR site:github.com OR site:geeksforgeeks.org)`
-        )}`;
-    }
-
-    // 7. Security, Auth & Networking
-    if (
-        combined.includes("security") ||
-        combined.includes("auth") ||
-        combined.includes("oauth") ||
-        combined.includes("jwt") ||
-        combined.includes("cryptography") ||
-        combined.includes("owasp") ||
-        combined.includes("networking") ||
-        combined.includes("cybersecurity")
-    ) {
-        return `https://www.google.com/search?q=${encodeURIComponent(
-            `${cleanTopic} technical assessment practice questions problems (site:geeksforgeeks.org OR site:owasp.org OR site:github.com)`
-        )}`;
-    }
-
-    // 8. General High-Quality Fallback
+    const cleanGap = (skillGap || "").trim();
+    const suffix = cleanGap && cleanGap.toLowerCase() !== "general knowledge" && !cleanTopic.toLowerCase().includes(cleanGap.toLowerCase())
+        ? ` ${cleanGap}`
+        : "";
     return `https://www.google.com/search?q=${encodeURIComponent(
-        `${cleanTopic} technical assessment practice problems interview questions -site:pinterest.com`
+        `top 10 interview MCQ quiz with answers and explanations on ${cleanTopic}${suffix}`
     )}`;
 };
 
@@ -415,41 +278,29 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
                         )}
 
                         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", margin: "0 0 0 32px" }}>
-                            {week.curated_resources?.map((res, rIdx) => (
-                                <a key={`cur-${rIdx}`} href={res.url || "#"} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--brand-light)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(59,130,246,0.1)", borderRadius: "100px", border: "1px solid rgba(59,130,246,0.25)" }}>
-                                    <ExternalLink size={12} />
-                                    <span>{res.title || "Curated Guide"}</span>
-                                </a>
-                            ))}
                             {week.youtube_resources && week.youtube_resources.length > 0 && (
-                                <a href={`https://www.youtube.com/results?search_query=${encodeURIComponent(week.topic + " tutorial")}`} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--accent-rose)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(239,68,68,0.08)", borderRadius: "100px", border: "1px solid rgba(239,68,68,0.15)" }}>
+                                <a href={week.youtube_resources[0]} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--accent-rose)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(239,68,68,0.08)", borderRadius: "100px", border: "1px solid rgba(239,68,68,0.15)" }}>
                                     <YoutubeIcon style={{ fontSize: "12px" }} />
                                     <span>YouTube Tutorial</span>
                                 </a>
                             )}
-                            {week.article_resources?.slice(0, 1).map((url, j) => (
-                                <a key={`art-${j}`} href={url} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--brand)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(59,130,246,0.08)", borderRadius: "100px", border: "1px solid rgba(59,130,246,0.15)" }}>
-                                    <FileText size={12} />
-                                    <span>Technical Article</span>
-                                </a>
-                            ))}
-                            {week.official_docs?.slice(0, 1).map((url, j) => (
-                                <a key={`doc-${j}`} href={url} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--accent-emerald)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(16,185,129,0.08)", borderRadius: "100px", border: "1px solid rgba(16,185,129,0.15)" }}>
-                                    <BookOpen size={12} />
-                                    <span>Official Docs</span>
-                                </a>
-                            ))}
                             {week.github_resources?.slice(0, 1).map((url, j) => (
                                 <a key={`gh-${j}`} href={url} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--fg-secondary)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "var(--bg-surface)", borderRadius: "100px", border: "1px solid var(--border-subtle)" }}>
                                     <GithubIcon style={{ fontSize: "12px" }} />
-                                    <span>GitHub Repo</span>
+                                    <span>GitHub Repos</span>
                                 </a>
                             ))}
+                            {(week.article_resources?.[0] || week.official_docs?.[0]) && (
+                                <a href={week.article_resources?.[0] || week.official_docs?.[0]} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--accent-emerald)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(16,185,129,0.08)", borderRadius: "100px", border: "1px solid rgba(16,185,129,0.15)" }}>
+                                    <BookOpen size={12} />
+                                    <span>Articles &amp; Docs</span>
+                                </a>
+                            )}
                             <a
-                                href={getPracticeSearchUrl(week.topic, week.skill_gap_addressed)}
+                                href={week.practice_resources?.[0] || getPracticeSearchUrl(week.topic, week.skill_gap_addressed)}
                                 target="_blank"
                                 rel="noreferrer"
-                                title="Practice high-quality coding problems and technical assessments"
+                                title="Top 10 interview MCQ quiz & practice assessment"
                                 style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--accent-amber)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(251,191,36,0.08)", borderRadius: "100px", border: "1px solid rgba(251,191,36,0.15)" }}
                             >
                                 <CheckCircle2 size={12} />

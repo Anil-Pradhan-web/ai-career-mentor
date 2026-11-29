@@ -13,14 +13,66 @@ import RoadmapPanel from "@/components/RoadmapPanel";
 import RoadmapHistory from "@/components/RoadmapHistory";
 
 const ROLE_DEFAULT_SKILLS: Record<string, string[]> = {
-  "Machine Learning Engineer": ["Linear Algebra & Calculus", "Feature Engineering", "Deep Learning with PyTorch", "MLOps & Serving"],
-  "Data Scientist": ["Exploratory Data Analysis", "Predictive Modeling", "Statistical Testing", "SQL Optimization"],
-  "Software Engineer": ["Data Structures & Algorithms", "System Design", "APIs & Databases", "Testing & CI/CD"],
-  "Frontend Developer": ["React & TypeScript", "State Management", "Tailwind CSS & Responsive UI", "Web Performance"],
-  "Backend Developer": ["FastAPI & Microservices", "PostgreSQL & Indexing", "Redis Caching", "Docker & Kubernetes"],
-  "Full Stack Developer": ["React & Node/FastAPI", "Database Modeling", "Auth & Security", "Cloud Deployments"],
-  "DevOps Engineer": ["CI/CD Automation", "Docker & Kubernetes", "Terraform & IaC", "Monitoring & Telemetry"],
+  "Software Engineer": ["Data Structures & Algorithms", "System Design", "RESTful APIs", "CI/CD Pipelines"],
+  "Frontend Developer": ["React Framework", "State Management Redux", "Web Performance Optimization", "Bundle Optimization"],
+  "Backend Developer": ["RESTful APIs", "Database Performance Tuning", "Microservices Patterns", "Docker Containers"],
+  "Full Stack Developer": ["React Framework", "RESTful APIs", "Database Performance Tuning", "Docker Containers"],
+  "Mobile App Developer (Android)": ["Kotlin Android", "Jetpack Compose", "Mobile App Automation", "RESTful APIs"],
+  "Mobile App Developer (iOS)": ["Swift iOS", "SwiftUI Framework", "Mobile App Automation", "RESTful APIs"],
+  "Data Scientist": ["Data Analysis Pandas", "Statistics A-B Testing", "Supervised Learning XGBoost", "Scikit-Learn ML"],
+  "Data Analyst": ["SQL Advanced Queries", "Data Analysis Pandas", "Statistics A-B Testing", "Product Analytics KPIs"],
+  "Machine Learning Engineer": ["PyTorch Neural Networks", "Supervised Learning XGBoost", "Scikit-Learn ML", "MLflow Pipelines"],
+  "Deep Learning Engineer": ["PyTorch Neural Networks", "TensorFlow Deep Learning", "Attention Mechanisms", "LLM Inference Speedups"],
+  "Generative AI / LLM Engineer": ["NLP Transformers", "RAG Systems Development", "Vector Databases Integration", "LLM Fine-tuning LoRA"],
+  "Computer Vision Engineer": ["OpenCV Image Processing", "CNNs Computer Vision", "YOLO Object Detection", "PyTorch Neural Networks"],
+  "NLP Engineer": ["NLP Transformers", "Tokenization NLP", "Attention Mechanisms", "Prompt Engineering"],
+  "MLOps Engineer": ["Model Registry MLOps", "MLflow Pipelines", "DVC Data Version", "Kubernetes Orchestration"],
+  "Data Engineer": ["ETL Pipelines Airflow", "Apache Spark Big Data", "Data Quality and DBT", "Data Warehousing Scale"],
+  "DevOps Engineer": ["CI-CD Pipelines", "Docker Containers", "Kubernetes Orchestration", "Terraform IaC"],
+  "Site Reliability Engineer (SRE)": ["High Availability Design", "Prometheus Grafana", "Chaos Engineering Practices", "Log Aggregation Systems"],
+  "Cloud Engineer": ["AWS Core Services", "AWS Lambda Serverless", "Terraform IaC", "Cloud Migrations"],
+  "Cloud Architect": ["System Design High Level", "AWS Core Services", "High Availability Design", "Microservices Patterns"],
+  "Cybersecurity Analyst": ["SIEM Security Monitoring", "OWASP Top 10", "Network Security Firewall", "Threat Modeling"],
+  "Security Engineer": ["OWASP Top 10", "DevSecOps Pipeline Security", "Identity Access Management", "Cryptography AES RSA"],
+  "Penetration Tester": ["Kali Linux Pentesting", "Nmap Network Scan", "Burp Suite Testing", "OWASP Top 10"],
+  "Product Manager": ["Product Lifecycle Agile", "Writing PRDs", "Product AB Testing", "Product Analytics KPIs"],
+  "Technical Product Manager": ["Writing PRDs", "System Design High Level", "System Metrics Analytics", "Product Lifecycle Agile"],
+  "UI/UX Designer": ["Wireframing UX", "User Flows UX", "Figma Design Systems", "User Research Methodology"],
+  "Blockchain Developer": ["Ethereum Blockchain", "Solidity Smart Contracts", "Web3 Blockchain", "Layer 2 Rollups"],
+  "Game Developer": ["Unity Architecture", "C# Scripting Unity", "Unreal Engine", "Data Structures Algorithms"],
+  "AR/VR Developer": ["WebXR Spatial Development", "ARCore ARKit Mobile", "Spatial Audio Design", "Unity Architecture"],
+  "Embedded Systems / IoT Engineer": ["Embedded C Programming", "RTOS Task Scheduling", "Linux System Internals", "Network Security Firewall"],
+  "Robotics & Automation Engineer": ["ROS Robot OS", "Kinematics Robotics", "Embedded C Programming", "OpenCV Image Processing"],
+  "QA / Test Engineer": ["Selenium Automation", "API Automation Testing", "Jest Testing", "Load and Performance Testing"],
+  "Solutions Architect": ["System Design High Level", "Microservices Patterns", "AWS Core Services", "High Availability Design"],
+  "Research Engineer": ["Applied AI Research", "PyTorch Neural Networks", "Attention Mechanisms", "LLM Inference Speedups"],
 };
+
+function parseSkillGapInput(raw: string): string[] {
+  const items: string[] = [];
+  let current = "";
+  let depth = 0;
+
+  for (const ch of raw) {
+    if (ch === "(" || ch === "[" || ch === "{") {
+      depth += 1;
+      current += ch;
+    } else if (ch === ")" || ch === "]" || ch === "}") {
+      depth = Math.max(0, depth - 1);
+      current += ch;
+    } else if (ch === "," && depth === 0) {
+      const cleaned = current.trim();
+      if (cleaned) items.push(cleaned);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+
+  const tail = current.trim();
+  if (tail) items.push(tail);
+  return items;
+}
 
 export default function RoadmapPage() {
   const [config, setConfig] = useState<any>(null);
@@ -33,27 +85,27 @@ export default function RoadmapPage() {
   const [expLevel, setExpLevel] = useState<"beginner_to_intermediate" | "intermediate_to_advanced">("intermediate_to_advanced");
 
   useEffect(() => {
-    getMarketConfig()
-      .then((data) => {
-        setConfig(data);
-        if (data.roles?.length) setSelectedRole(data.roles[0]);
-      })
-      .catch(console.error);
+    let cancelled = false;
 
-    getUserStats()
-      .then((stats) => {
-        if (stats?.lastResumeAnalysis) {
-          const ra = stats.lastResumeAnalysis;
-          const target = ra.target_role;
-          const gaps = ra.skill_gaps || [];
-          if (target) setSelectedRole(target);
-          if (gaps.length > 0) setCustomGaps(gaps.join(", "));
+    Promise.allSettled([getMarketConfig(), getUserStats()]).then(([cfgRes, statsRes]) => {
+      if (cancelled) return;
+      const ra = statsRes.status === "fulfilled" ? statsRes.value?.lastResumeAnalysis : null;
+      const resumeRole = ra?.target_role;
+      const resumeGaps = ra?.skill_gaps || [];
+
+      if (cfgRes.status === "fulfilled") {
+        setConfig(cfgRes.value);
+        if (!resumeRole && cfgRes.value.roles?.length) {
+          setSelectedRole(cfgRes.value.roles[0]);
         }
-      })
-      .catch(console.error);
+      }
+      if (resumeRole) setSelectedRole(resumeRole);
+      if (resumeGaps.length > 0) setCustomGaps(resumeGaps.join(", "));
+    });
 
     getRoadmapHistory()
       .then((data) => {
+        if (cancelled) return;
         if (data.history?.length > 0) {
           setHistoryList(data.history);
           const latest = data.history[0];
@@ -62,14 +114,15 @@ export default function RoadmapPage() {
         }
       })
       .catch(console.error);
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleGenerate = async () => {
     setStatus("loading");
-    let gaps = customGaps
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    let gaps = parseSkillGapInput(customGaps);
 
     if (gaps.length === 0) {
       gaps = ROLE_DEFAULT_SKILLS[selectedRole] || [

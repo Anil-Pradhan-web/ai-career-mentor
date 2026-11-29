@@ -8,6 +8,7 @@ import requests
 import concurrent.futures
 from datetime import datetime
 from difflib import SequenceMatcher
+from urllib.parse import quote_plus
 from loguru import logger
 from app.core.config import settings
 
@@ -263,146 +264,146 @@ def is_valid_url(url: str) -> bool:
     """Basic structural validation of a URL."""
     return url.startswith("http") and "duckduckgo.com" not in url and "youtube.com" not in url and "youtu.be" not in url
 
-def fetch_resources_for_topic(topic: str, queries: list[str], used_urls: set = None) -> dict:
+_GITHUB_STOPWORDS = {
+    "a", "an", "and", "architecture", "basics", "build", "building", "concepts",
+    "core", "designing", "deep", "dive", "engineering", "essential", "for",
+    "foundations", "from", "guide", "hands-on", "high-traffic", "implement",
+    "implementing", "in", "intermediate", "intro", "introduction", "learn",
+    "learning", "mastering", "modern", "of", "on", "part", "patterns", "practical",
+    "practice", "production", "real-world", "scalable", "the", "to", "tutorial",
+    "using", "week", "with", "workflows",
+}
+
+
+def _extract_core_github_keywords(raw_text: str) -> str:
+    """Keep 2-4 crisp technical tokens for high-signal GitHub star-filtered queries."""
+    tokens = re.findall(r"[A-Za-z0-9+#._-]+", raw_text or "")
+    selected: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        cleaned = tok.strip(".,:;()[]{}")
+        low = cleaned.lower()
+        if not cleaned or len(cleaned) <= 1 or low.isdigit() or low in _GITHUB_STOPWORDS:
+            continue
+        if low not in seen:
+            seen.add(low)
+            selected.append(cleaned)
+        if len(selected) >= 4:
+            break
+    if not selected:
+        fallback_tokens = [t for t in tokens if len(t) > 1][:3]
+        return " ".join(fallback_tokens) or "software engineering"
+    return " ".join(selected)
+
+
+def fetch_resources_for_topic(
+    topic: str,
+    queries: list[str] | None = None,
+    used_urls: set = None,
+    *,
+    youtube_query: str | None = None,
+    article_query: str | None = None,
+    github_keywords: str | None = None,
+    practice_query: str | None = None,
+    skill_gap: str | None = None,
+) -> dict:
     """
-    Given a topic, retrieve categorized resources using ChromaDB RAG.
-    Enforces strict 65% matching threshold and replaces all YouTube links with safe DDG YouTube search links.
+    Build clean search links for the 4 roadmap resource buckets:
+      1. YouTube Tutorials (LLM title/query -> YouTube Search)
+      2. Articles & Docs merged (enriched topic + context -> Google Search)
+      3. GitHub Repos (core keywords + stars:>100 sorted by stars descending)
+      4. Practice Assessment (top 10 interview MCQ quiz prompt -> Google Search)
     """
-    if used_urls is None:
-        used_urls = set()
+    clean_topic = " ".join((topic or "Coding").split()).strip()
+    if ":" in clean_topic:
+        clean_topic = clean_topic.split(":", 1)[0].strip() or clean_topic
+    topic_words = clean_topic.split()
+    short_topic = " ".join(topic_words[:7]) if len(topic_words) > 7 else clean_topic
 
-    logger.info(f"Fetching resources for topic: {topic}")
-    
-    # ── Clean topic for search query (split on colon, cap word count) ──
-    search_query = topic
-    if ":" in search_query:
-        search_query = search_query.split(":")[0].strip()
-    words = search_query.split()
-    if len(words) > 7:
-        search_query = " ".join(words[:6])
-    
-    safe_topic = search_query.replace(" ", "+")
-    youtube_resources = [f"https://www.youtube.com/results?search_query={safe_topic}+tutorial"]
-    
-    article_resources = []
-    github_resources = []
-    official_docs = []
-    
-    # ── Try Curated RAG Database First (Lightning Fast & Deduplicated) ──
-    try:
-        from app.core.resume.rag_service import rag_engine
-        rag_results = rag_engine.query_similarity(topic, n_results=5)
-        
-        selected_match = None
-        for match in rag_results:
-            meta = match["metadata"]
-            art_url = meta.get("article_url", "")
-            
-            is_duplicate = False
-            if art_url and art_url in used_urls:
-                is_duplicate = True
-                
-            curated_topic = meta.get("topic", "")
-            curated_topic_clean = clean_str(curated_topic)
-            topic_clean = clean_str(topic)
-            ratio = SequenceMatcher(None, topic_clean, curated_topic_clean).ratio()
-            
-            is_substring_match = False
-            if len(curated_topic_clean) >= 3:
-                is_substring_match = f" {curated_topic_clean} " in f" {topic_clean} " or curated_topic_clean in topic_clean
-            
-            # Smart Word Overlap matching (increases hit chances for scrambled topics)
-            is_word_overlap_match = False
-            curated_words = set(curated_topic_clean.split())
-            topic_words = set(topic_clean.split())
-            if curated_words:
-                overlap = curated_words.intersection(topic_words)
-                # If at least 60% of the words in the curated topic are found in the query topic
-                if len(overlap) / len(curated_words) >= 0.60:
-                    is_word_overlap_match = True
-            
-            if not is_duplicate and (ratio >= 0.50 or is_substring_match or is_word_overlap_match):
-                selected_match = match
-                break
+    gap_clean = " ".join((skill_gap or "").split()).strip()
+    if gap_clean.lower() in ("general knowledge", short_topic.lower()):
+        gap_clean = ""
 
-        if selected_match:
-            match = selected_match
-            meta = match["metadata"]
-            logger.info(f"🎯 RAG Hit! Curated gold-standard resource match found for '{topic}' (similarity: {match['similarity_score']})")
-            
-            res_art = meta.get("article_url")
-            res_git = meta.get("github_url")
-            res_doc = meta.get("doc_url")
-            
-            final_art = res_art if res_art else f"https://www.google.com/search?q={safe_topic}+tutorial"
-            final_git = res_git if res_git else f"https://www.google.com/search?q={safe_topic}+github+repository"
-            final_doc = res_doc if res_doc else f"https://www.google.com/search?q={safe_topic}+official+documentation"
-            
-            # Record these as used if they are valid
-            if res_art: used_urls.add(res_art)
-            if res_git: used_urls.add(res_git)
-            if res_doc: used_urls.add(res_doc)
-            
-            return {
-                "youtube_resources": youtube_resources,
-                "article_resources": [final_art],
-                "github_resources": [final_git],
-                "official_docs": [final_doc]
-            }
-        else:
-            logger.info(f"RAG Miss for '{topic}'. Using instant curated search links.")
-    except Exception as e:
-        logger.error(f"RAG query failed inside search_engine: {e}.")
+    yt_q = " ".join((youtube_query or "").split()).strip()
+    if not yt_q:
+        yt_q = f"{short_topic} tutorial"
 
-    # Instant clean fallback resources (direct Google Search + YouTube links)
+    art_q = " ".join((article_query or "").split()).strip()
+    if not art_q:
+        extra_ctx = f" {gap_clean}" if gap_clean else ""
+        art_q = f"{short_topic}{extra_ctx} official documentation engineering guide"
+
+    gh_kw = _extract_core_github_keywords(github_keywords or f"{short_topic} {gap_clean}")
+    gh_q = f"{gh_kw} stars:>100"
+
+    prac_subject = " ".join((practice_query or "").split()).strip()
+    if not prac_subject:
+        prac_subject = f"{short_topic} {gap_clean}".strip()
+    prac_q = f"top 10 interview MCQ quiz with answers and explanations on {prac_subject}"
+
     return {
-        "youtube_resources": youtube_resources,
-        "article_resources": [f"https://www.google.com/search?q={safe_topic}+tutorial"],
-        "github_resources": [f"https://www.google.com/search?q={safe_topic}+github+repository"],
-        "official_docs": [f"https://www.google.com/search?q={safe_topic}+official+documentation"]
+        "youtube_resources": [f"https://www.youtube.com/results?search_query={quote_plus(yt_q)}"],
+        "article_resources": [f"https://www.google.com/search?q={quote_plus(art_q)}"],
+        "github_resources": [
+            f"https://github.com/search?q={quote_plus(gh_q)}&type=repositories&s=stars&o=desc"
+        ],
+        "official_docs": [],
+        "practice_resources": [f"https://www.google.com/search?q={quote_plus(prac_q)}"],
     }
+
 
 def enrich_weeks_with_resources(weeks: list[dict]) -> list[dict]:
     """
-    Fetch resources for all 8 weeks in parallel to maximize speed and prevent timeouts,
-    using a thread lock to ensure safe cross-week URL deduplication.
+    Enrich all roadmap weeks with the 4 categorized resource links concurrently.
     """
     import concurrent.futures
     import threading
-    
+
     used_urls = set()
     lock = threading.Lock()
-    
+
     def process_week(w):
         topic = w.get("topic", "Coding")
         queries = w.get("resource_search_queries", [])
         try:
             with lock:
                 urls_snapshot = set(used_urls)
-                
-            resources = fetch_resources_for_topic(topic, queries, urls_snapshot)
-            
+
+            resources = fetch_resources_for_topic(
+                topic,
+                queries,
+                urls_snapshot,
+                youtube_query=w.get("youtube_query"),
+                article_query=w.get("article_query"),
+                github_keywords=w.get("github_keywords"),
+                practice_query=w.get("practice_query"),
+                skill_gap=w.get("skill_gap_addressed"),
+            )
+
             with lock:
-                # Add newly found URLs back to the shared set
-                for category in ["article_resources", "github_resources", "official_docs"]:
+                for category in ("youtube_resources", "article_resources", "github_resources", "practice_resources"):
                     for url in resources.get(category, []):
                         if url:
                             used_urls.add(url)
-                            
+
             w["youtube_resources"] = resources["youtube_resources"]
             w["article_resources"] = resources["article_resources"]
             w["github_resources"] = resources["github_resources"]
             w["official_docs"] = resources["official_docs"]
+            w["practice_resources"] = resources["practice_resources"]
         except Exception as e:
             logger.error(f"Failed to enrich week {w.get('week')} with resources: {e}")
-            safe_topic = topic.replace(" ", "+")
-            w["youtube_resources"] = [f"https://www.youtube.com/results?search_query={safe_topic}+tutorial"]
-            w["article_resources"] = [f"https://www.google.com/search?q={safe_topic}+tutorial"]
-            w["github_resources"] = [f"https://github.com/search?q={safe_topic}"]
-            w["official_docs"] = ["https://roadmap.sh"]
+            encoded = quote_plus(topic or "Coding")
+            w["youtube_resources"] = [f"https://www.youtube.com/results?search_query={encoded}+tutorial"]
+            w["article_resources"] = [f"https://www.google.com/search?q={encoded}+official+documentation+guide"]
+            w["github_resources"] = [f"https://github.com/search?q={encoded}+stars%3A%3E100&type=repositories&s=stars&o=desc"]
+            w["official_docs"] = []
+            w["practice_resources"] = [
+                f"https://www.google.com/search?q={quote_plus(f'top 10 interview MCQ quiz with answers and explanations on {topic}')}"
+            ]
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         futures = [executor.submit(process_week, w) for w in weeks]
         concurrent.futures.wait(futures)
-        
+
     return weeks

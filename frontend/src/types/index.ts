@@ -8,6 +8,10 @@ export interface RagBenchmarks {
         junior: string;
         senior: string;
     };
+    matched_gold_skills?: string[];
+    matched_toolchain?: string[];
+    matched_core_concepts?: string[];
+    skills_match_rate?: number;
 }
 
 export interface BulletImprovement {
@@ -61,12 +65,6 @@ export interface InterviewPrepQuestion {
     answer_hint: string;
 }
 
-export interface CuratedResource {
-    title: string;
-    type: string;
-    url: string;
-}
-
 export interface RoadmapWeek {
     week: number;
     topic: string;
@@ -75,6 +73,7 @@ export interface RoadmapWeek {
     article_resources: string[];
     github_resources: string[];
     official_docs: string[];
+    practice_resources?: string[];
     estimated_hours: number;
     mini_project: string;
     prerequisites?: string[];
@@ -84,7 +83,6 @@ export interface RoadmapWeek {
     explore_more_questions?: string[];
     project_milestones?: ProjectMilestone[];
     interview_prep_questions?: InterviewPrepQuestion[];
-    curated_resources?: CuratedResource[];
 }
 
 export interface Roadmap {
@@ -197,7 +195,7 @@ export interface LinkedInStrategy {
     profile_density_advice?: string;
     certifications: string[];
     outreach_templates?: OutreachTemplate[];
-    featured_post_draft?: FeaturedPostDraft;
+    featured_post_draft?: string | FeaturedPostDraft;
 }
 
 // ── Full Analysis (AI OS) ────────────────────────────────────────────────────

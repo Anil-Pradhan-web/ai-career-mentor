@@ -16,7 +16,7 @@ class HistoricalData(BaseModel):
     fallbacks: int
     errors: int
     groq_cost: Optional[float] = 0.0
-    openrouter_cost: Optional[float] = 0.0
+    google_cost: Optional[float] = 0.0
 
 
 class AdminMetricsResponse(BaseModel):

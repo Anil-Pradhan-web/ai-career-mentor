@@ -4,6 +4,7 @@ import os
 import time
 import traceback
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -15,6 +16,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.api.career import router as career_router
@@ -22,7 +24,6 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.limiter import limiter
 from app.core.observability import init_sentry, track_error
-from app.core.resume.rag_service import rag_engine
 from app.deps import get_current_user, verify_admin_user
 from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import router as auth_router
@@ -33,6 +34,38 @@ from app.modules.resume.router import router as resume_router
 from app.modules.roadmap.router import router as roadmap_router
 from app.modules.user.router import router as user_router
 
+SQLITE_MAGIC_HEADER = b"SQLite format 3\x00"
+
+
+def ensure_sqlite_db_ready(database_url: str, db_engine, app_env: str = "development") -> None:
+    """Verify local SQLite file validity (recovering empty/stub files in dev) and initialize tables."""
+    from app.models.models import Base
+
+    url = make_url(database_url)
+    db_file = url.database
+    if db_file and db_file != ":memory:":
+        db_path = Path(db_file)
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        if db_path.exists():
+            size = db_path.stat().st_size
+            with db_path.open("rb") as f:
+                header = f.read(16)
+            if header != SQLITE_MAGIC_HEADER:
+                if size < 100 and app_env in ("development", "test"):
+                    logger.warning(f"Removing invalid {size}-byte SQLite stub at {db_path} before initialization.")
+                    db_engine.dispose()
+                    db_path.unlink()
+                else:
+                    raise RuntimeError(
+                        f"SQLite file at {db_path} ({size} bytes) is corrupted (invalid header). "
+                        "Back up and remove or replace the file before starting the server."
+                    )
+
+    Base.metadata.create_all(bind=db_engine)
+    with db_engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+
+
 # ── Lifespan (startup/shutdown) ───────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -40,8 +73,7 @@ async def lifespan(app: FastAPI):
     logger.info("=" * 50)
     logger.info("🚀 AI Career Mentor API starting...")
     logger.info(f"   Groq Model       : {settings.GROQ_MODEL}")
-    logger.info(f"   OpenRouter Model : {settings.OPENROUTER_MODEL}")
-    logger.info(f"   Embeddings Model : {settings.OPENROUTER_EMBEDDING_MODEL}")
+    logger.info(f"   Google Model     : {settings.GOOGLE_MODEL}")
     logger.info(f"   Database         : {settings.DATABASE_URL}")
     logger.info(f"   API Keys         : {'✅ Configured' if settings.is_configured else '❌ MISSING — check .env!'}")
     logger.info(f"   Docs             : http://localhost:8000/docs")
@@ -57,19 +89,12 @@ async def lifespan(app: FastAPI):
     # Auto-initialize SQLite tables for local development
     if settings.DATABASE_URL.startswith("sqlite"):
         try:
-            from app.models.models import Base
             from app.core.database import engine
-            Base.metadata.create_all(bind=engine)
+            ensure_sqlite_db_ready(settings.DATABASE_URL, engine, app_env=settings.APP_ENV)
             logger.info("✅ SQLite tables verified/created for local development.")
         except Exception as e:
             logger.error(f"Failed to auto-create SQLite tables: {e}")
-
-    # Auto-seed curated links into ChromaDB (skip during tests / CI)
-    if not (os.getenv("TESTING") == "true" or os.getenv("CI") == "true"):
-        try:
-            rag_engine.auto_seed()
-        except Exception as e:
-            logger.error(f"Failed to auto-seed RAG Engine: {e}")
+            raise
 
     yield
     logger.info("🛑 AI Career Mentor API shutting down.")
@@ -121,27 +146,15 @@ def verify_prometheus_access(request: Request, db: Session = Depends(get_db)):
 
 def create_app() -> FastAPI:
     """FastAPI Application Factory for AI Career Mentor."""
+    import app.models.models  # noqa: F401 - ensure all ORM mappers are registered
+
     app = FastAPI(
         title="AI Career Mentor API",
-        description="Multi-agent career coaching backend — LangGraph + Groq/OpenRouter.",
+        description="Multi-agent career coaching backend — LangGraph + Groq/Google Gemini.",
         version="1.0.0",
         lifespan=lifespan,
         openapi_tags=openapi_tags,
     )
-
-    # ── CORS ──────────────────────────────────────────────────────────────────
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.CORS_ORIGINS,
-        allow_origin_regex=r"https://.*\.vercel\.app|http://(localhost|127\.0\.0\.1):\d+",
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
-    # ── Rate Limiter Middleware ───────────────────────────────────────────────
-    app.state.limiter = limiter
-    app.add_middleware(SlowAPIMiddleware)
 
     # ── Standardized Exception Handlers ───────────────────────────────────────
     @app.exception_handler(RateLimitExceeded)
@@ -178,6 +191,8 @@ def create_app() -> FastAPI:
         )
 
     # ── Logging Middleware ────────────────────────────────────────────────────
+    # Registered before SlowAPI and CORSMiddleware (Starlette applies middlewares LIFO),
+    # so CORS remains outermost and attaches headers even on 429/500 responses.
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
         if request.method == "OPTIONS":
@@ -207,6 +222,20 @@ def create_app() -> FastAPI:
                 status_code=500,
                 content={"detail": "An internal server error occurred. Please try again later."},
             )
+
+    # ── Rate Limiter Middleware ───────────────────────────────────────────────
+    app.state.limiter = limiter
+    app.add_middleware(SlowAPIMiddleware)
+
+    # ── CORS (Outermost middleware so error/rate-limit responses include CORS headers) ──
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.CORS_ORIGINS,
+        allow_origin_regex=r"https://.*\.vercel\.app|http://(localhost|127\.0\.0\.1):\d+",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     # ── Centralized Router Registration (app.modules.*) ───────────────────────
     protected_dep = [Depends(get_current_user)]

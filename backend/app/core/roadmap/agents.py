@@ -24,9 +24,8 @@ def run_roadmap_structure(
     """
     Roadmap Structure Agent.
 
-    Generates a skeleton 8-week roadmap structure. If custom_prompt is provided,
-    it uses that prompt directly. Otherwise builds a personalized and RAG-aligned
-    prompt using resume_analysis and curated topics list.
+    Generates an 8-week roadmap tailored to resume skills, experience level,
+    and target role skill gaps.
 
     Provider/model selection is handled centrally by LLMConfigManager.
     Returns list of week dicts. Returns empty list on failure.
@@ -40,35 +39,40 @@ def run_roadmap_structure(
         resume_context = ""
         if resume_analysis:
             yoe = resume_analysis.get("years_of_experience", 0)
-            strengths = resume_analysis.get("top_strengths", [])
+            tech_skills = resume_analysis.get("technical_skills", []) or []
+            strengths = resume_analysis.get("top_strengths", []) or []
 
             # Determine user level
-            level = "Beginner (0-2 YOE)"
+            level = "Fresher / Entry-Level (0-2 YOE)" if yoe <= 0 else "Beginner (0-2 YOE)"
             if yoe >= 5:
                 level = "Advanced (5+ YOE)"
             elif yoe >= 2:
                 level = "Intermediate (2-5 YOE)"
 
+            known_skills_str = ", ".join(str(s) for s in tech_skills[:30]) if tech_skills else "Not specified"
+            strengths_str = "; ".join(str(s) for s in strengths[:3]) if strengths else ""
+
             resume_context = (
                 f"Candidate's Background Profile (Extracted from Resume):\n"
                 f"- Experience Level: {level} ({yoe} Years of Experience)\n"
-                f"- Known/Strong Skills: {', '.join(strengths)}\n\n"
+                f"- Verified Technical Skills (Already Known — build upon these instead of re-teaching basics): {known_skills_str}\n"
             )
+            if strengths_str:
+                resume_context += f"- Demonstrated Highlights: {strengths_str}\n"
+            resume_context += "\n"
 
         # ── Learning Style & Experience Preferences ───────────────────────
         level_clean = experience_level.lower().strip()
         if "beginner_to_intermediate" in level_clean or "beginner" in level_clean:
             level_description = (
-                "BEGINNER TO INTERMEDIATE. Focus on programming fundamentals, language syntax, core concepts, basic algorithms, "
-                "simple CRUD operations, local database storage, unit testing basics, and standard single-server deployments. "
-                "STRICTLY FORBIDDEN: Do not include advanced topics like Kubernetes, Docker containerization, system design, microservices, "
-                "distributed caching, load balancing, message queues, CI/CD pipelines, or performance profiling. Make sure all weeks and "
-                "mini-projects are suitable for a beginner engineer learning the core concepts."
+                "FOUNDATION TO INTERMEDIATE. Teach concepts step-by-step from fundamentals before production scaling; "
+                "prioritize clear mental models, core implementation, and practical testing. Only cover architecture or DevOps/cloud topics "
+                "to the extent explicitly listed in Candidate's Skill Gaps."
             )
         else:
             level_description = (
-                "INTERMEDIATE TO ADVANCED. Focus on advanced patterns, distributed systems, system design, scalability, caching, "
-                "concurrency, optimization, Docker containerization, CI/CD pipelines, and high-performance APIs."
+                "INTERMEDIATE TO ADVANCED. Focus on production patterns, distributed systems, system design, scalability, caching, "
+                "concurrency, optimization, containerization, CI/CD pipelines, and high-performance APIs."
             )
 
         pref_instruction = (
@@ -77,75 +81,12 @@ def run_roadmap_structure(
             f"- Preferred Learning Style: {learning_style.upper()}\n\n"
         )
 
-        # ── Load Curated RAG Topics dynamically (weighted by skill gaps) ─────────────
-        available_topics_str = ""
-        gap_topic_instruction = ""
-        try:
-            import os
-            seed_file_path = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
-                "data",
-                "curated_resources.json"
-            )
-            if os.path.exists(seed_file_path):
-                with open(seed_file_path, "r", encoding="utf-8") as f:
-                    curated_data = _json.load(f)
-                    curated_topics = [res["topic"] for res in curated_data if "topic" in res]
-                    # Unique curated topics in order
-                    unique_topics = []
-                    for t in curated_topics:
-                        if t not in unique_topics:
-                            unique_topics.append(t)
-
-                    # Weight topics by relevance to the user's skill gaps
-                    from app.core.roadmap.helpers import filter_curated_topics_by_gaps
-                    gap_topic_map = filter_curated_topics_by_gaps(unique_topics, skill_gaps)
-
-                    matched = sorted({t for topics in gap_topic_map.values() for t in topics})
-                    remaining = [t for t in unique_topics if t not in matched]
-                    # RATE-LIMIT FIX: cap the topic list (~200 topics ≈ 7k tokens,
-                    # nearly exhausting Groq's 8000 TPM in a single request).
-                    # Gap-matched topics always stay; generic ones are capped.
-                    # Keep topic list lean to ensure low latency and focused prompts
-                    MAX_TOPICS = 25
-                    if len(matched) < MAX_TOPICS:
-                        ordered = matched + remaining[: MAX_TOPICS - len(matched)]
-                    else:
-                        ordered = matched[:MAX_TOPICS]
-                    available_topics_str = ", ".join(f"'{t}'" for t in ordered)
-
-                    # Explicit per-gap topic suggestions for the LLM
-                    gap_lines = []
-                    for gap, topics in gap_topic_map.items():
-                        if topics:
-                            topic_list = ", ".join("'" + t + "'" for t in topics)
-                            gap_lines.append(f"  - Skill Gap: '{gap}' -> Pre-vetted topics: {topic_list}")
-                    if gap_lines:
-                        gap_topic_instruction = (
-                            "SKILL GAP → TOPIC MAPPING (use these pre-vetted topics first for each gap):\n"
-                            + "\n".join(gap_lines) + "\n\n"
-                        )
-        except Exception as e:
-            logger.error(f"Failed to load curated topics for roadmap prompt: {e}")
-
-        rag_prompt_instruction = ""
-        if available_topics_str:
-            rag_prompt_instruction = (
-                "🎯 RAG ALIGNMENT RULE (CRITICAL FOR RESOURCE MATCHING):\n"
-                "Our system uses a ChromaDB vector database to instantly retrieve gold-standard YouTube videos and official guides based on the week's 'topic' field.\n"
-                "Whenever a week's learning content maps to any of these subjects, you MUST use the exact string below as the 'topic' field value:\n"
-                f"[{available_topics_str}]\n\n"
-                "Only if the week's subject does not fit any of the above pre-seeded topics, generate a custom topic that is short, punchy (3 to 6 words), and clean of colons/commas, acting like a clean search keyword.\n\n"
-            )
-
         gaps_formatted = "\n".join(f"  {i+1}. {g}" for i, g in enumerate(skill_gaps))
         user_content = (
             f"Target Role: {target_role}\n\n"
             f"Candidate's Skill Gaps:\n{gaps_formatted}\n\n"
             f"{resume_context}"
             f"{pref_instruction}"
-            f"{rag_prompt_instruction}"
-            f"{gap_topic_instruction}"
             "ROADMAP OBJECTIVE:\n"
             "Design a realistic 8-week progression path that transforms the candidate "
             "from their current level into an interview-ready engineer.\n\n"
@@ -190,12 +131,16 @@ def run_roadmap_structure(
             "[\n"
             "  {\n"
             '    "week": 1,\n'
-            '    "topic": "Clean technical topic keyword (3-5 words)",\n'
+            '    "topic": "Specific, crisp technical topic title (4-8 words)",\n'
             '    "skill_gap_addressed": "exact skill gap from the list above",\n'
             '    "estimated_hours": 12,\n'
             '    "mini_project": "Concise actionable hands-on build task",\n'
             '    "success_criteria": "Measurable completion criteria sentence",\n'
-            '    "why_it_matters": "Real-world engineering value sentence"\n'
+            '    "why_it_matters": "Real-world engineering value sentence",\n'
+            '    "youtube_query": "Descriptive tutorial search query matching the week title",\n'
+            '    "article_query": "Topic + key sub-concepts + official documentation guide",\n'
+            '    "github_keywords": "2-4 core tech keywords",\n'
+            '    "practice_query": "Topic + core concepts for interview MCQ check"\n'
             "  }\n"
             "]"
         )
@@ -203,7 +148,8 @@ def run_roadmap_structure(
     result = llm_client.run_roadmap_structure(
         system_prompt=ROADMAP_SYSTEM_PROMPT,
         user_content=user_content,
-        max_tokens=2500,
+        max_tokens=4500,
+        provider=provider,
     )
 
     if not result:
@@ -267,6 +213,7 @@ def run_roadmap_details_batch(
     result = llm_client.run_roadmap_details(
         system_prompt=ROADMAP_DETAILS_SYSTEM_PROMPT,
         user_content=user_content,
+        provider=provider,
     )
 
     if not result:

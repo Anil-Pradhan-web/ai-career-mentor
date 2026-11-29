@@ -39,7 +39,7 @@ async def get_market_trends(
     role: str = Query(..., description="Target job role, e.g., 'Data Scientist'"),
     location: str = Query(..., description="Target location, e.g., 'Bangalore, India'"),
     seniority: Optional[str] = Query(None, description="Experience level, e.g., 'Senior'"),
-    provider: Optional[str] = Query(None, description="LLM provider: 'groq' or 'openrouter'"),
+    provider: Optional[str] = Query(None, description="LLM provider: 'groq' or 'google'"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:

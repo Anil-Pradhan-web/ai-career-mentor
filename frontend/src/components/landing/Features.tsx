@@ -1,104 +1,88 @@
-"use client";
-
 import React from "react";
-import { Activity, Target, TrendingUp, MessageSquare, Code, Building2 } from "lucide-react";
+import { FileText, Mic, Map, TrendingUp, Share2 } from "lucide-react";
 
-const FEATURES = [
+const CORE_TOOLS = [
   {
     title: "Resume & ATS Diagnostic",
-    desc: "Comprehensive evaluation of keyword density, technical competency alignment, and Google XYZ impact metrics with concrete before/after bullet enhancements.",
-    icon: Target,
-    color: "var(--accent-emerald)",
+    desc: "Scores keyword alignment against target role benchmarks, highlights missing skills accurately, and rewrites weak bullets into grounded Google XYZ phrasing.",
+    icon: FileText,
+    tag: "PDF Audit",
+    span: "md:col-span-3",
   },
   {
-    title: "Strategic Growth Roadmap",
-    desc: "Vector-indexed syllabus architecture broken into weekly milestones, project capstone architectures, and vetted industry documentation links.",
-    icon: Activity,
-    color: "var(--accent-purple)",
+    title: "Technical & Behavioral Mock",
+    desc: "Practice 6-round realistic loops or 5-step topic drills with an adaptive AI interviewer, Edge-TTS voice playback, Monaco code IDE, and a 360° scorecard.",
+    icon: Mic,
+    tag: "Voice + Code IDE",
+    span: "md:col-span-3",
   },
   {
-    title: "Technical Interview Sandbox",
-    desc: "Adaptive question drills with real-time feedback, Staff-level model answer blueprints, and live code evaluation across CS, algorithms, and system design.",
-    icon: Code,
-    color: "var(--brand)",
+    title: "8-Week Career Roadmap",
+    desc: "Converts your skill gaps into a week-by-week plan with capstone project milestones, progress tracking, and curated study links.",
+    icon: Map,
+    tag: "Skill Plan",
+    span: "md:col-span-2",
   },
   {
-    title: "Market & Salary Intelligence",
-    desc: "Real-time compensation analytics, salary band benchmarks, negotiation playbooks, and high-growth emerging tech skill signals.",
+    title: "Live Market Intelligence",
+    desc: "Queries live Tavily and Serper search results to surface regional salary bands, active hiring companies, skill frequency, and negotiation playbooks.",
     icon: TrendingUp,
-    color: "var(--accent-cyan)",
+    tag: "Tavily + Serper",
+    span: "md:col-span-2",
   },
   {
-    title: "Executive Profile Positioning",
-    desc: "Personal branding optimization, recruiter search indexing keywords, tailored cold outreach templates, and viral project showcase posts.",
-    icon: MessageSquare,
-    color: "var(--accent-amber)",
-  },
-  {
-    title: "Company-Specific Simulation Engine",
-    desc: "Targeted technical drills calibrated across 200+ enterprise and startup hiring rubrics, testing real-world engineering standards and problem domains.",
-    icon: Building2,
-    color: "var(--accent-rose)",
+    title: "LinkedIn Profile Optimizer",
+    desc: "Generates keyword-indexed headlines, structured About bios, ATS skills, tailored outreach DMs, and project post drafts from your profile.",
+    icon: Share2,
+    tag: "Outreach & Brand",
+    span: "md:col-span-2",
   },
 ];
 
 export default function Features() {
   return (
-    <section id="features" className="py-28 px-6 relative overflow-hidden" style={{ background: "var(--bg-base)" }}>
-      <div className="absolute pointer-events-none" style={{ top: "33%", left: "50%", transform: "translateX(-50%)", width: "800px", height: "800px", background: "radial-gradient(circle, rgba(59,130,246,0.03) 0%, transparent 70%)", filter: "blur(180px)" }} />
-
-      <div className="max-w-7xl mx-auto relative z-10">
-        {/* Header */}
-        <div className="text-center mb-20">
-          <span className="text-xs font-bold uppercase tracking-[0.2em] mb-4 inline-block" style={{ color: "var(--brand)" }}>
-            Platform Capabilities
-          </span>
-          <h2 className="font-display text-4xl sm:text-5xl md:text-6xl font-black mb-6 tracking-tight leading-none" style={{ color: "var(--fg-primary)" }}>
-            Everything You Need to <span className="gradient-text">Succeed</span>
+    <section id="features" className="py-20 sm:py-28 px-4 sm:px-6 bg-[#080C14]">
+      <div className="max-w-6xl mx-auto">
+        {/* Section Header */}
+        <div className="text-center mb-14 max-w-2xl mx-auto">
+          <h2 className="font-display text-3xl sm:text-4xl font-bold text-slate-100 tracking-tight mb-4">
+            Five AI Workspaces Built for Your Next Offer
           </h2>
-          <p className="max-w-2xl mx-auto text-sm sm:text-base leading-relaxed" style={{ color: "var(--fg-secondary)" }}>
-            Five specialized AI agents working together to accelerate every stage of your career journey
+          <p className="text-sm sm:text-base text-slate-400 leading-relaxed font-normal">
+            Five specialized tools working off one verified resume baseline—from ATS diagnostics and live market intelligence to daily interview practice.
           </p>
         </div>
 
-        {/* Feature Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {FEATURES.map((f, i) => (
-            <div
-              key={i}
-              className="group relative p-8 transition-all duration-300 flex flex-col min-h-[260px] overflow-hidden"
-              style={{
-                borderRadius: "var(--radius-2xl)",
-                background: "var(--bg-card)",
-                border: "1px solid var(--border-default)"
-              }}
-            >
-              {/* Corner Glow */}
+        {/* 2 + 3 Balanced Bento Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-6 gap-6">
+          {CORE_TOOLS.map((tool) => {
+            const Icon = tool.icon;
+            return (
               <div
-                className="absolute -right-16 -top-16 w-36 h-36 rounded-full blur-[40px] opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none"
-                style={{ background: `color-mix(in srgb, ${f.color} 15%, transparent)` }}
-              />
-
-              <div
-                className="w-12 h-12 rounded-2xl flex items-center justify-center mb-6 transition-transform duration-300 group-hover:scale-105"
-                style={{
-                  background: `color-mix(in srgb, ${f.color} 8%, transparent)`,
-                  border: `1px solid color-mix(in srgb, ${f.color} 15%, transparent)`,
-                  color: f.color
-                }}
+                key={tool.title}
+                className={`${tool.span} p-7 rounded-2xl bg-[#0B0F19] border border-white/[0.08] hover:border-slate-700 transition-colors duration-200 flex flex-col justify-between`}
               >
-                <f.icon size={20} />
+                <div>
+                  <div className="flex items-center justify-between mb-5">
+                    <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
+                      <Icon size={18} />
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-400 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800">
+                      {tool.tag}
+                    </span>
+                  </div>
+
+                  <h3 className="text-lg font-bold text-slate-100 mb-2">
+                    {tool.title}
+                  </h3>
+
+                  <p className="text-sm text-slate-400 leading-relaxed font-normal">
+                    {tool.desc}
+                  </p>
+                </div>
               </div>
-
-              <h3 className="text-lg font-bold mb-3 tracking-tight" style={{ color: "var(--fg-primary)" }}>
-                {f.title}
-              </h3>
-
-              <p className="leading-relaxed text-sm flex-1" style={{ color: "var(--fg-secondary)" }}>
-                {f.desc}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </section>

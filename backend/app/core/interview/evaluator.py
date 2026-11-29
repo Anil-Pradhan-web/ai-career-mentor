@@ -71,22 +71,47 @@ def _build_evaluator_user_prompt(
 def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
     """Deterministic heuristic evaluation used when the LLM judge is unavailable.
 
-    Length-relative heuristics only — gives the engine a safe, non-blocking
-    signal (weak answers get a hint) so adaptive difficulty still functions
-    without an API key.
+    Detects empty answers, boilerplate stubs, and explicit evasion before applying
+    length-relative heuristics so weak answers reliably receive low scores and hints.
     """
-    if not answer or not answer.strip():
+    text = (answer or "").strip()
+    if not text:
         return AnswerEvaluation(
-            score=25.0,
+            score=20.0,
             verdict="weak",
+            off_topic=True,
             hint_needed=True,
             next_action="hint",
-            ideal_model_answer="An elite answer directly addresses the core engineering challenge, analyzes time/space complexity, and addresses edge cases.",
-            company_principle_alignment="Lacks response detail; demonstrates need for active problem ownership.",
-            follow_up_prompt="What initial assumptions would you make about input scale and failure scenarios?"
+            weak_areas=["empty response"],
+            ideal_model_answer="An elite answer directly addresses the core engineering challenge, analyzes time/space complexity, and handles edge cases.",
+            company_principle_alignment="No response provided; missing active engagement.",
+            follow_up_prompt="What initial assumptions would you make about input scale and constraints?"
         )
 
-    words = len(str(answer).split())
+    lower = text.lower()
+    # Strip unmodified boilerplate template code from word/content check
+    non_stub_lines = [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip()
+        and not line.strip().startswith("# Write your solution code here")
+        and line.strip() not in ("def solution():", "pass", "```python", "```")
+    ]
+    evasion_phrases = ("i don't know", "i dont know", "no idea", "not sure", "skip this", "pass")
+    if not non_stub_lines or (len(text.split()) <= 8 and any(p in lower for p in evasion_phrases)):
+        return AnswerEvaluation(
+            score=22.0,
+            verdict="weak",
+            off_topic=False,
+            hint_needed=True,
+            next_action="hint",
+            weak_areas=["unanswered / skipped concept"],
+            ideal_model_answer="Even when uncertain, reason aloud from first principles about constraints, brute-force ideas, and trade-offs.",
+            company_principle_alignment="Needs structured first-principles reasoning instead of skipping.",
+            follow_up_prompt="Let's break it down simply: what core inputs and outputs are we dealing with here?"
+        )
+
+    words = len(text.split())
     q_words = max(1, len(str(question).split()))
     ratio = words / q_words
 
@@ -97,9 +122,9 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
             hint_needed=True,
             next_action="hint",
             weak_areas=["very short answer"],
-            ideal_model_answer="A complete answer explains the core solution step-by-step with practical examples and discusses architectural trade-offs.",
-            company_principle_alignment="Demonstrates initial concept awareness, but lacks depth in technical execution.",
-            follow_up_prompt="Could you walk me through an example implementation or architecture diagram of this approach?"
+            ideal_model_answer="A complete answer explains the core solution step-by-step with practical examples and discusses trade-offs.",
+            company_principle_alignment="Demonstrates initial awareness, but lacks execution depth.",
+            follow_up_prompt="Could you walk through a concrete example or trade-off for this approach?"
         )
     if words < 25 or ratio < 0.5:
         return AnswerEvaluation(
@@ -108,17 +133,17 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
             hint_needed=True,
             next_action="hint",
             weak_areas=["lacks depth / detail"],
-            ideal_model_answer="A strong answer structures the explanation cleanly using STAR, mentions specific tools/libraries, and quantifies performance.",
-            company_principle_alignment="Shows practical understanding; would benefit from deeper analysis of error handling and operational resilience.",
-            follow_up_prompt="How would your solution handle high concurrency or unexpected edge cases?"
+            ideal_model_answer="A strong answer structures the explanation clearly, references concrete mechanisms, and covers failure/edge cases.",
+            company_principle_alignment="Shows basic understanding; needs deeper analysis of edge cases and reliability.",
+            follow_up_prompt="How would your approach handle high concurrency or boundary edge cases?"
         )
     if words < 60:
         return AnswerEvaluation(
             score=72.0,
             verdict="acceptable",
             next_action="advance",
-            ideal_model_answer="A 10/10 answer articulates design trade-offs, scalability bottlenecks, and production observability.",
-            company_principle_alignment="Good technical reasoning and direct alignment with engineering excellence.",
+            ideal_model_answer="A 10/10 answer articulates design trade-offs, complexity bounds, and production observability.",
+            company_principle_alignment="Solid technical reasoning aligned with engineering standards.",
             follow_up_prompt=""
         )
     return AnswerEvaluation(
@@ -126,8 +151,8 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
         verdict="strong",
         next_action="followup",
         ideal_model_answer="An exceptional Staff-Engineer answer: addresses system constraints, failure modes, concurrency, and metrics-driven outcomes.",
-        company_principle_alignment="Strong technical ownership and proactive communication aligned with senior hiring standards.",
-        follow_up_prompt="If traffic increases by 100x overnight, which component will fail first and how would you redesign it?"
+        company_principle_alignment="Strong technical ownership and clear communication aligned with senior hiring bars.",
+        follow_up_prompt="If traffic or data volume increases 100x, which bottleneck breaks first and how do you mitigate it?"
     )
 
 
@@ -156,51 +181,67 @@ async def evaluate_answer(
 
     user_prompt = _build_evaluator_user_prompt(phase, question or "", answer or "", experience_level, candidate_context)
 
+    from app.core.llm_config import parse_model_candidates
+
     import time
     last_err: Exception | None = None
 
     for provider_name in chain:
         if _is_under_cooldown(provider_name):
             continue
-        try:
-            client = _get_openai_client(provider_name)
-            start = time.time()
-            if provider_name == "openrouter":
-                model_name = settings.OPENROUTER_MODEL
-            else:
-                model_name = LLMConfigManager.get_model_for_agent("interview_evaluator")
-            resp = await client.chat.completions.create(
-                model=model_name,
-                messages=[
-                    {"role": "system", "content": EVALUATOR_SYSTEM_PROMPT},
-                    {"role": "user", "content": user_prompt},
-                ],
-                response_format={"type": "json_object"},
-                temperature=0.2,
-                max_tokens=512,
-            )
-            content = (resp.choices[0].message.content or "").strip()
-            latency = time.time() - start
-            input_tokens = max(1, (len(EVALUATOR_SYSTEM_PROMPT) + len(user_prompt)) // 4)
-            output_tokens = max(1, len(content) // 4)
+        client = _get_openai_client(provider_name)
+        if provider_name in ("google", "gemini"):
+            models_to_try = parse_model_candidates(settings.GOOGLE_MODEL)
+        else:
+            agent_model = LLMConfigManager.get_model_for_agent("interview_evaluator")
+            models_to_try = parse_model_candidates(agent_model) + [
+                m for m in parse_model_candidates(settings.GROQ_MODEL)
+                if m not in parse_model_candidates(agent_model)
+            ]
+
+        for model_name in models_to_try:
             try:
-                track_llm_call(provider_name, latency, input_tokens, output_tokens)
-            except Exception:
-                pass
+                start = time.time()
+                resp = await client.chat.completions.create(
+                    model=model_name,
+                    messages=[
+                        {"role": "system", "content": EVALUATOR_SYSTEM_PROMPT},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    response_format={"type": "json_object"},
+                    temperature=0.2,
+                    max_tokens=512,
+                )
+                content = (resp.choices[0].message.content or "").strip()
+                latency = time.time() - start
+                input_tokens = max(1, (len(EVALUATOR_SYSTEM_PROMPT) + len(user_prompt)) // 4)
+                output_tokens = max(1, len(content) // 4)
+                try:
+                    track_llm_call(provider_name, latency, input_tokens, output_tokens)
+                except Exception:
+                    pass
 
-            if not content:
-                raise ValueError("Evaluator returned empty content")
+                if not content:
+                    raise ValueError("Evaluator returned empty content")
 
-            ev = AnswerEvaluation.from_raw(content)
-            logger.info(
-                f"[interview] Evaluator → phase={phase} score={ev.score} "
-                f"verdict={ev.verdict} action={ev.next_action} (provider={provider_name})"
-            )
-            return ev
-        except Exception as e:
-            logger.warning(f"[interview] Evaluator LLM failed for {provider_name}: {e}")
-            last_err = e
-            msg_lower = str(e).lower()
+                ev = AnswerEvaluation.from_raw(content)
+                logger.info(
+                    f"[interview] Evaluator → phase={phase} score={ev.score} "
+                    f"verdict={ev.verdict} action={ev.next_action} (provider={provider_name}, model={model_name})"
+                )
+                return ev
+            except Exception as e:
+                logger.warning(f"[interview] Evaluator LLM failed for {provider_name} ({model_name}): {e}")
+                last_err = e
+                msg_lower = str(e).lower()
+                if "404" in msg_lower or "model_not_found" in msg_lower or "unavailable for free" in msg_lower:
+                    continue
+                if "429" in msg_lower or "rate" in msg_lower:
+                    continue
+                break
+
+        if last_err:
+            msg_lower = str(last_err).lower()
             try:
                 if "429" in msg_lower or "rate" in msg_lower:
                     _apply_provider_cooldown(provider_name)

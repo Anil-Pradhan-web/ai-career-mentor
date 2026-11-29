@@ -423,7 +423,8 @@ class TestLinkedInSlice:
         assert len(fallback["demanding_skills"]) > 0
 
     def test_linkedin_cached_response_behavior(self, client, register_user):
-        user = register_user()
+        user1 = register_user()
+        user2 = register_user()
         mock_strategy = {
             "headlines": ["Headline 1", "Headline 2", "Headline 3"],
             "about_section": "About section",
@@ -435,23 +436,33 @@ class TestLinkedInSlice:
             "outreach_templates": [],
             "featured_post_draft": "Draft"
         }
-        with patch("app.api.linkedin.run_linkedin_agent", return_value=mock_strategy):
+        with patch("app.api.linkedin.run_linkedin_agent", return_value=mock_strategy) as mock_agent:
             res1 = client.post(
                 "/linkedin/optimize",
                 json={"target_role": "QA Engineer"},
-                headers=user["headers"]
+                headers=user1["headers"]
             )
             assert res1.status_code == 200
             assert res1.json()["cached"] is False
+            assert mock_agent.call_count == 1
 
-            # Second request should be returned from cache
+            # Same user cannot bypass the strict 1/day limit on a repeat run
+            res_repeat = client.post(
+                "/linkedin/optimize",
+                json={"target_role": "QA Engineer"},
+                headers=user1["headers"]
+            )
+            assert res_repeat.status_code == 429
+
+            # Another user with matching inputs receives the cached strategy cleanly
             res2 = client.post(
                 "/linkedin/optimize",
                 json={"target_role": "QA Engineer"},
-                headers=user["headers"]
+                headers=user2["headers"]
             )
             assert res2.status_code == 200
             assert res2.json()["cached"] is True
+            assert mock_agent.call_count == 1
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -478,14 +489,18 @@ class TestInterviewSlice:
         assert "Interview not found" in response.json()["detail"]
 
     def test_interview_curated_company_profiles_and_constants(self):
-        from app.core.interview.constants import COMPANY_PROFILES, TARGET_ROLES, INTERVIEW_MODES
-        assert len(COMPANY_PROFILES) >= 160
+        from app.core.interview.constants import COMPANY_PROFILES, COMPANY_PROFILE_BY_NAME, INTERVIEW_MODES, TOPIC_FOCUS_OPTIONS
+        assert len(COMPANY_PROFILES) == 100
+        assert len(COMPANY_PROFILE_BY_NAME) == 100
+        assert all(c.get("domain") and c.get("interviewStyle") for c in COMPANY_PROFILES)
         assert any(c["name"] == "Google" for c in COMPANY_PROFILES)
         assert any(c["name"] == "Amazon" for c in COMPANY_PROFILES)
+        assert "quick_drill" not in INTERVIEW_MODES
         assert "full_mock" in INTERVIEW_MODES
-        assert "quick_drill" in INTERVIEW_MODES
+        assert "topic_drill" in INTERVIEW_MODES
         assert INTERVIEW_MODES["full_mock"]["default_questions"] == 6
-        assert INTERVIEW_MODES["quick_drill"]["default_questions"] == 4
+        assert INTERVIEW_MODES["topic_drill"]["default_questions"] == 5
+        assert {t["id"] for t in TOPIC_FOCUS_OPTIONS} == {"dsa", "system_design", "behavioral", "resume_deep_dive"}
 
     def test_interview_session_persistence_and_retrieval(self, client, register_user, db):
         user = register_user()

@@ -2,10 +2,8 @@
     {
         "role": "Software Engineer",
         "gold_standard_skills": [
-            "Java",
             "Python",
-            "Go",
-            "C++",
+            "Java",
             "Data Structures & Algorithms",
             "SQL",
             "NoSQL",
@@ -13,17 +11,19 @@
             "System Design",
             "Object-Oriented Programming",
             "RESTful APIs",
-            "Concurrency & Multithreading"
+            "Concurrency & Multithreading",
+            "Docker",
+            "Automated Testing"
         ],
         "common_toolchain": [
-            "VS Code",
-            "IntelliJ IDEA",
             "Docker",
-            "GitLab CI/CD",
+            "CI/CD",
             "Postman",
-            "Jira",
-            "Linux CLI",
-            "SonarQube"
+            "Linux",
+            "Pytest",
+            "Redis",
+            "PostgreSQL",
+            "Prometheus"
         ],
         "action_verbs": [
             "Architected",
@@ -31,9 +31,9 @@
             "Refactored",
             "Optimized",
             "Implemented",
-            "Debugging",
             "Automated",
-            "Integrated"
+            "Integrated",
+            "Scaled"
         ],
         "core_concepts": [
             "SOLID Principles",
@@ -44,35 +44,35 @@
             "Distributed Systems"
         ],
         "experience_benchmarks": {
-            "junior": "Expected to write clean, working code for well-defined tasks, understand basic algorithms, and navigate a version control system.",
-            "senior": "Must demonstrate the ability to design scalable systems, balance technical debt, mentor junior peers, and make critical architectural trade-offs."
+            "junior": "Expected to write clean, well-tested code, apply core data structures, and collaborate using Git and REST APIs.",
+            "senior": "Expected to design scalable distributed systems, balance technical debt, mentor peers, and own reliability trade-offs."
         }
     },
     {
         "role": "Frontend Developer",
         "gold_standard_skills": [
             "React",
-            "Vue.js",
             "TypeScript",
             "JavaScript (ES6+)",
             "HTML5 & CSS3",
             "Next.js",
             "Tailwind CSS",
-            "Redux Toolkit",
-            "Webpack",
+            "State Management",
             "Vite",
             "GraphQL",
-            "Web Accessibility (WCAG)"
+            "REST API",
+            "Web Accessibility (WCAG)",
+            "Automated Testing"
         ],
         "common_toolchain": [
-            "VS Code",
             "Chrome DevTools",
             "npm/pnpm",
             "Figma",
             "Storybook",
             "Jest",
             "Vercel",
-            "ESLint"
+            "ESLint",
+            "Playwright"
         ],
         "action_verbs": [
             "Rendered",
@@ -100,29 +100,27 @@
     {
         "role": "Backend Developer",
         "gold_standard_skills": [
+            "Python",
             "Node.js",
-            "Django",
-            "Spring Boot",
+            "Java",
             "FastAPI",
             "PostgreSQL",
             "Redis",
             "MongoDB",
             "Apache Kafka",
-            "gRPC",
             "Docker",
             "Kubernetes",
             "AWS",
             "OAuth 2.0"
         ],
         "common_toolchain": [
-            "IntelliJ IDEA",
             "Postman",
-            "pgAdmin",
-            "Docker Desktop",
-            "DataGrip",
+            "Docker",
             "GitHub Actions",
             "Prometheus",
-            "New Relic"
+            "Pytest",
+            "Linux",
+            "Nginx"
         ],
         "action_verbs": [
             "Architected",
@@ -151,28 +149,26 @@
         "role": "Full Stack Developer",
         "gold_standard_skills": [
             "React",
-            "Node.js",
             "TypeScript",
-            "PostgreSQL",
+            "Node.js",
+            "Python",
             "Next.js",
-            "Docker",
-            "Express.js",
-            "GraphQL",
+            "PostgreSQL",
             "Redis",
+            "Docker",
+            "REST API",
+            "GraphQL",
             "AWS",
-            "Tailwind CSS",
-            "MongoDB",
-            "Python"
+            "Tailwind CSS"
         ],
         "common_toolchain": [
-            "VS Code",
             "Docker",
             "Postman",
             "GitHub Actions",
             "Vercel",
-            "AWS Management Console",
+            "AWS",
             "Supabase",
-            "Jira"
+            "Linux"
         ],
         "action_verbs": [
             "Spearheaded",
@@ -504,7 +500,7 @@
             "LLMOps",
             "Python",
             "vLLM",
-            "Trition Inference Server"
+            "Triton Inference Server"
         ],
         "common_toolchain": [
             "Hugging Face Hub",

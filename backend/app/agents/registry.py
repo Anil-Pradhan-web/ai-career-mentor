@@ -2,12 +2,12 @@
 Agent Registry — Thin LLM Caller Only.
 
 Responsible for:
-  1. Sending prompt + user_content to Groq or OpenRouter
+  1. Sending prompt + user_content to Groq or Google Gemini
   2. Exponential backoff, circuit breaker, fallback chain
   3. Optional Pydantic structured-output parsing
   4. Persistent connection pooling via shared httpx client
 
-Standardized on Groq and OpenRouter. Gemini and NVIDIA completely purged.
+Standardized on Groq and Google Gemini. OpenRouter and NVIDIA removed.
 """
 import json
 import time
@@ -18,6 +18,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.core.llm_config import parse_model_candidates
 
 # -----------------------------------------------------------------------------
 # Shared Persistent HTTP Client (Prevents socket thrashing on Render)
@@ -92,7 +93,7 @@ def call_llm(
     """
     Unified LLM caller with:
       - Exponential backoff
-      - Provider fallback chain (groq <-> openrouter)
+      - Provider fallback chain (groq <-> google)
       - Circuit breaker
       - Optional structured-output parsing via Pydantic model
     """
@@ -101,17 +102,21 @@ def call_llm(
         return None
 
     original_provider = provider or (settings.LLM_PROVIDERS_ORDER[0] if settings.LLM_PROVIDERS_ORDER else settings.LLM_PROVIDER)
+    if original_provider and original_provider.strip().lower() == "gemini":
+        original_provider = "google"
 
     raw_fallback_chain = fallback_chain if fallback_chain is not None else _build_fallback_chain(original_provider)
     
     # Filter out providers that do not have their API keys configured in settings
     actual_fallback_chain = []
     for p in raw_fallback_chain:
-        if p == "openrouter" and not settings.OPENROUTER_API_KEY:
+        p_norm = "google" if str(p).strip().lower() == "gemini" else str(p).strip().lower()
+        if p_norm == "google" and not settings.GOOGLE_API_KEY:
             continue
-        if p == "groq" and not settings.GROQ_API_KEY:
+        if p_norm == "groq" and not settings.GROQ_API_KEY:
             continue
-        actual_fallback_chain.append(p)
+        if p_norm not in actual_fallback_chain:
+            actual_fallback_chain.append(p_norm)
 
     if not actual_fallback_chain:
         logger.error("No configured LLM providers available in the fallback chain. Skipping LLM call.")
@@ -137,77 +142,104 @@ def call_llm(
     while current_idx < len(actual_fallback_chain):
         active_provider = actual_fallback_chain[current_idx]
         cb = _get_circuit_breaker(active_provider)
-        
+
         # Double check circuit breaker state
         if time.time() < cb["disabled_until"]:
             current_idx += 1
             continue
 
+        pool_raw = settings.GOOGLE_MODEL if active_provider == "google" else settings.GROQ_MODEL
+        pool_models = parse_model_candidates(pool_raw)
+        if active_provider == original_provider and model:
+            req_models = parse_model_candidates(model)
+            candidate_models: list[Optional[str]] = req_models + [m for m in pool_models if m not in req_models]
+        elif pool_models:
+            candidate_models = list(pool_models)
+        else:
+            candidate_models = [model]
+
         max_retries_per_provider = 2
         permanent_failure = False
-        for attempt in range(max_retries_per_provider):
-            try:
-                start_time = time.time()
-                active_model = model
-                if active_provider != original_provider:
-                    if active_provider == "groq":
-                        active_model = settings.GROQ_MODEL
-                    elif active_provider == "openrouter":
-                        active_model = settings.OPENROUTER_MODEL
 
-                response_text, in_t, out_t = _dispatch(
-                    active_provider,
-                    system_prompt,
-                    user_content,
-                    model=active_model,
-                    temperature=temperature,
-                    json_mode=(response_model is not None),
-                    max_tokens=max_tokens,
-                )
-                latency = time.time() - start_time
+        for model_idx, candidate_model in enumerate(candidate_models):
+            max_attempts = max_retries_per_provider if model_idx == 0 else 1
+            last_exc: Optional[Exception] = None
+            rotate_model = False
 
-                # Track successful LLM call metrics
-                track_llm_call(active_provider, latency, in_t, out_t)
-
-                if response_model and response_text:
-                    parsed = _parse_structured(response_text, response_model)
-                    _reset_circuit_breaker(active_provider)
-                    return parsed
-
-                _reset_circuit_breaker(active_provider)
-                return response_text
-
-            except Exception as exc:
-                import traceback
-                from app.core.observability import track_error
-
-                if _is_permanent_provider_error(exc):
-                    logger.error(
-                        f"Permanent provider failure [{active_provider}] — fail-fast. "
-                        f"Disabling for {_CB_PERMANENT_DISABLE_SECS}s: {exc}"
+            for attempt in range(max_attempts):
+                try:
+                    start_time = time.time()
+                    response_text, in_t, out_t = _dispatch(
+                        active_provider,
+                        system_prompt,
+                        user_content,
+                        model=candidate_model,
+                        temperature=temperature,
+                        json_mode=(response_model is not None),
+                        max_tokens=max_tokens,
                     )
-                    cb["fails"] = 1
-                    cb["disabled_until"] = time.time() + _CB_PERMANENT_DISABLE_SECS
-                    permanent_failure = True
-                    break
+                    latency = time.time() - start_time
 
-                track_error(
-                    f"LLM call failed [{active_provider}] attempt {attempt + 1}/{max_retries_per_provider}: {exc}",
-                    traceback_str=traceback.format_exc()
-                )
-                logger.error(
-                    f"LLM call failed [{active_provider}] attempt {attempt + 1}/{max_retries_per_provider}: {exc}"
-                )
+                    track_llm_call(active_provider, latency, in_t, out_t)
 
-                if attempt < max_retries_per_provider - 1:
-                    wait = _extract_rate_limit_wait(exc)
-                    if wait > 0:
-                        logger.warning(
-                            f"Rate-limited [{active_provider}] — waiting {wait:.1f}s before retry"
+                    if response_model and response_text:
+                        parsed = _parse_structured(response_text, response_model)
+                        _reset_circuit_breaker(active_provider)
+                        return parsed
+
+                    _reset_circuit_breaker(active_provider)
+                    return response_text
+
+                except Exception as exc:
+                    import traceback
+                    from app.core.observability import track_error
+
+                    last_exc = exc
+                    if _is_permanent_provider_error(exc):
+                        logger.error(
+                            f"Permanent provider failure [{active_provider}] — fail-fast. "
+                            f"Disabling for {_CB_PERMANENT_DISABLE_SECS}s: {exc}"
                         )
-                        time.sleep(wait)
-                    else:
-                        time.sleep(1 * (attempt + 1))
+                        cb["fails"] = 1
+                        cb["disabled_until"] = time.time() + _CB_PERMANENT_DISABLE_SECS
+                        permanent_failure = True
+                        break
+
+                    track_error(
+                        f"LLM call failed [{active_provider}] ({candidate_model}) attempt {attempt + 1}/{max_attempts}: {exc}",
+                        traceback_str=traceback.format_exc()
+                    )
+                    logger.error(
+                        f"LLM call failed [{active_provider}] ({candidate_model}) attempt {attempt + 1}/{max_attempts}: {exc}"
+                    )
+
+                    msg_lower = str(exc).lower()
+                    is_dead_model = any(
+                        tok in msg_lower
+                        for tok in ("404", "model_not_found", "does not exist", "unavailable for free")
+                    )
+                    is_rate_limit = ("429" in msg_lower or "rate_limit" in msg_lower)
+
+                    if is_dead_model:
+                        rotate_model = True
+                        break
+
+                    if is_rate_limit and model_idx + 1 < len(candidate_models):
+                        rotate_model = True
+                        break
+
+                    if attempt < max_attempts - 1:
+                        wait = _extract_rate_limit_wait(exc)
+                        if wait > 0:
+                            logger.warning(
+                                f"Rate-limited [{active_provider}] — waiting {wait:.1f}s before retry"
+                            )
+                            time.sleep(wait)
+                        else:
+                            time.sleep(1 * (attempt + 1))
+
+            if permanent_failure or not rotate_model:
+                break
 
         if not permanent_failure:
             cb["fails"] += 1
@@ -358,11 +390,14 @@ def parse_json(raw: Any) -> Optional[Union[dict, list]]:
 # -----------------------------------------------------------------------------
 
 def _build_fallback_chain(provider: str) -> list[str]:
+    cleaned = (provider or "groq").strip().lower()
+    if cleaned == "gemini":
+        cleaned = "google"
     chains = {
-        "groq": ["groq", "openrouter"],
-        "openrouter": ["openrouter", "groq"],
+        "groq": ["groq", "google"],
+        "google": ["google", "groq"],
     }
-    return chains.get(provider, ["groq", "openrouter"])
+    return chains.get(cleaned, ["groq", "google"])
 
 
 def _next_in_chain(current: str, chain: list[str]) -> Optional[str]:
@@ -396,15 +431,15 @@ def _dispatch(
     Route to the correct provider and return (raw_response_text, input_tokens, output_tokens).
     """
     actual_model = model
-    if provider == "openrouter":
-        return _call_openrouter(system_prompt, user_content, actual_model, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens)
+    if provider in ("google", "gemini"):
+        return _call_google(system_prompt, user_content, actual_model, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens)
     elif provider == "groq":
         return _call_groq(system_prompt, user_content, actual_model, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens)
     
     # Fallback to configured provider
-    if settings.OPENROUTER_API_KEY:
-        return _call_openrouter(system_prompt, user_content, actual_model, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens)
-    return _call_groq(system_prompt, user_content, actual_model, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens)
+    if settings.GROQ_API_KEY:
+        return _call_groq(system_prompt, user_content, actual_model, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens)
+    return _call_google(system_prompt, user_content, actual_model, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens)
 
 
 def _call_groq(
@@ -416,7 +451,9 @@ def _call_groq(
     max_tokens: Optional[int] = None,
 ) -> tuple[str, int, int]:
     safe_prompt = system_prompt if "json" in system_prompt.lower() else system_prompt + "\n\nYou must output in JSON format."
-    model_name = model or settings.GROQ_MODEL
+    raw_model = model or settings.GROQ_MODEL
+    candidates = parse_model_candidates(raw_model)
+    model_name = candidates[0] if candidates else raw_model
     temp = temperature if temperature is not None else 0.7
     req_tokens = max_tokens or (2500 if "qwen" in model_name.lower() else 4096)
     payload = {
@@ -453,7 +490,7 @@ def _call_groq(
     return content, in_t, out_t
 
 
-def _call_openrouter(
+def _call_google(
     system_prompt: str,
     user_content: str,
     model: Optional[str] = None,
@@ -462,10 +499,13 @@ def _call_openrouter(
     max_tokens: Optional[int] = None,
 ) -> tuple[str, int, int]:
     safe_prompt = system_prompt if "json" in system_prompt.lower() else system_prompt + "\n\nYou must output in JSON format."
-    model_name = model or settings.OPENROUTER_MODEL
+    raw_model = model or settings.GOOGLE_MODEL
+    candidates = parse_model_candidates(raw_model)
+    model_name = candidates[0] if candidates else raw_model
     temp = temperature if temperature is not None else 0.7
     req_tokens = max_tokens or 4096
     payload = {
+        "model": model_name,
         "messages": [
             {"role": "system", "content": safe_prompt},
             {"role": "user",   "content": user_content},
@@ -473,29 +513,24 @@ def _call_openrouter(
         "temperature": temp,
         "max_tokens": req_tokens,
     }
-    if "," in model_name:
-        payload["models"] = [m.strip() for m in model_name.split(",") if m.strip()]
-    else:
-        payload["model"] = model_name
 
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
 
     client = _get_http_client()
+    base_url = (settings.GOOGLE_BASE_URL or "https://generativelanguage.googleapis.com/v1beta/openai").rstrip("/")
     resp = client.post(
-        f"{settings.OPENROUTER_BASE_URL}/chat/completions",
+        f"{base_url}/chat/completions",
         headers={
-            "Authorization": f"Bearer {settings.OPENROUTER_API_KEY}",
+            "Authorization": f"Bearer {settings.GOOGLE_API_KEY}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://ai-career-mentor.vercel.app",
-            "X-Title": "AI Career Mentor",
         },
         json=payload,
     )
     if resp.status_code != 200:
         if resp.status_code in (401, 402, 403):
-            raise ProviderAuthError(f"OpenRouter API {resp.status_code}: {resp.text}")
-        raise ValueError(f"OpenRouter API {resp.status_code}: {resp.text}")
+            raise ProviderAuthError(f"Google Gemini API {resp.status_code}: {resp.text}")
+        raise ValueError(f"Google Gemini API {resp.status_code}: {resp.text}")
     resp_json = resp.json()
     usage = resp_json.get("usage", {})
     in_t = usage.get("prompt_tokens", 0)

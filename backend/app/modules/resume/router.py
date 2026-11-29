@@ -31,7 +31,7 @@ async def upload_resume(
 async def analyze_resume(
     file: UploadFile = File(...),
     target_role: Optional[str] = Form(None),
-    provider: Optional[str] = Query(None, description="LLM provider: 'groq' or 'openrouter'"),
+    provider: Optional[str] = Query(None, description="LLM provider: 'groq' or 'google'"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):

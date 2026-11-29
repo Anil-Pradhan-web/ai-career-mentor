@@ -47,15 +47,17 @@ export default function InterviewInterface({
 }: Props) {
     const [messages, setMessages] = useState<any[]>([]);
     const [streamingMessage, setStreamingMessage] = useState("");
+    const DEFAULT_CODE_STUB = "# Write your solution code here\ndef solution():\n    pass";
     const [inputVal, setInputVal] = useState("");
     const [codingMode, setCodingMode] = useState(false);
-    const [codeVal, setCodeVal] = useState("# Write your solution code here\ndef solution():\n    pass\n");
+    const [codeVal, setCodeVal] = useState(`${DEFAULT_CODE_STUB}\n`);
+    const isCodeSubmissionEmpty = !codeVal.trim() || codeVal.replace(/\r\n/g, "\n").trim() === DEFAULT_CODE_STUB;
     const [language, setLanguage] = useState("python");
     const [isThinking, setIsThinking] = useState(false);
     const [isSpeaking, setIsSpeaking] = useState(false);
     const [isMuted, setIsMuted] = useState(false);
     const [questionCount, setQuestionCount] = useState(1);
-    const [totalQuestions, setTotalQuestions] = useState(mode === "quick_drill" ? 4 : 6);
+    const [totalQuestions, setTotalQuestions] = useState(mode === "topic_drill" ? 5 : 6);
     const [currentPhase, setCurrentPhase] = useState<string>("");
     const [status, setStatus] = useState("Connecting to AI Interviewer...");
     const [connectionError, setConnectionError] = useState<string | null>(null);
@@ -251,6 +253,7 @@ export default function InterviewInterface({
                     if (data.question_number) setQuestionCount(data.question_number);
                     if (data.total_questions) setTotalQuestions(data.total_questions);
                     if (data.phase_title) setCurrentPhase(data.phase_title);
+                    if (data.type === "question" && data.requires_code) setCodingMode(true);
                     if (data.type === "concluding") {
                         setIsConcluding(true);
                         setIsInputBlocked(true);
@@ -363,7 +366,7 @@ export default function InterviewInterface({
 
     // Submit Code & Explanation from Monaco Editor
     const handleSubmitCode = () => {
-        if (!codeVal.trim() || isInputBlocked || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+        if (isCodeSubmissionEmpty || isInputBlocked || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
 
         // Immediately pause any ongoing audio & clear queue
         if (currentAudioRef.current) {
@@ -426,11 +429,15 @@ export default function InterviewInterface({
         wsRef.current.send(JSON.stringify({ action: "conclude_early" }));
     };
 
-    const modeBadge = mode === "quick_drill"
-        ? "⚡ Quick Drill"
-        : mode === "topic_drill"
-            ? `🧠 ${topicFocus ? topicFocus.toUpperCase() : "Topic Focus"}`
-            : "🎯 Full Realistic Mock";
+    const TOPIC_BADGE_LABELS: Record<string, string> = {
+        dsa: "Problem Solving & Coding",
+        system_design: "System Design",
+        behavioral: "Behavioral & STAR",
+        resume_deep_dive: "Resume Deep Dive",
+    };
+    const modeBadge = mode === "topic_drill"
+        ? `🧠 ${topicFocus ? (TOPIC_BADGE_LABELS[topicFocus] || topicFocus.toUpperCase()) : "Topic Focus"}`
+        : "🎯 Full Realistic Mock";
 
     return (
         <div style={{ height: "calc(100vh - 32px)", display: "flex", flexDirection: "column", borderRadius: "var(--radius-lg)", overflow: "hidden", border: "1px solid var(--border-default)" }}>
@@ -1067,7 +1074,8 @@ export default function InterviewInterface({
                                 <button
                                     type="button"
                                     onClick={handleSubmitCode}
-                                    disabled={!codeVal.trim() || isInputBlocked}
+                                    disabled={isCodeSubmissionEmpty || isInputBlocked}
+                                    title={isCodeSubmissionEmpty ? "Write your solution before submitting" : "Submit Code & Explain"}
                                     className="btn btn-primary"
                                     style={{
                                         padding: "6px 14px",
@@ -1075,7 +1083,8 @@ export default function InterviewInterface({
                                         fontWeight: 700,
                                         display: "flex",
                                         alignItems: "center",
-                                        gap: "6px"
+                                        gap: "6px",
+                                        opacity: (isCodeSubmissionEmpty || isInputBlocked) ? 0.5 : 1
                                     }}
                                 >
                                     <span>Submit Code & Explain</span>

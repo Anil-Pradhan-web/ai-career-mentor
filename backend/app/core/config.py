@@ -27,17 +27,17 @@ class Settings(BaseSettings):
 
     # ── LLM Provider Configuration ──────────────────────────────────────────
     LLM_PROVIDER: str = "groq"
-    LLM_PROVIDERS_ORDER: Union[list[str], str] = ["groq", "openrouter"]
+    LLM_PROVIDERS_ORDER: Union[list[str], str] = ["groq", "google"]
 
     # ── GROQ (High-speed streaming & primary reasoning) ──────────────────────
     GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_MODEL: str = "openai/gpt-oss-120b,openai/gpt-oss-20b,qwen/qwen3.8-27b"
 
-    # ── OpenRouter (Configurable LLM & Remote Embeddings) ─────────────────────
-    OPENROUTER_API_KEY: str = ""
-    OPENROUTER_MODEL: str = "nvidia/nemotron-3-super-120b-a12b:free,poolside/laguna-s-2.1:free"
-    OPENROUTER_EMBEDDING_MODEL: str = "openai/text-embedding-3-small"
-    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+    # ── Google Gemini (Failover Inference & Remote Embeddings) ───────────────
+    GOOGLE_API_KEY: str = ""
+    GOOGLE_MODEL: str = "gemini-2.5-flash,gemini-2.5-flash-lite"
+    GOOGLE_EMBEDDING_MODEL: str = "gemini-embedding-001"
+    GOOGLE_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/openai"
 
     # ── Database ─────────────────────────────────────────────────────────────
     DATABASE_URL: str = "sqlite:///./dev.db"
@@ -80,14 +80,14 @@ class Settings(BaseSettings):
     DAILY_LIMIT_INTERVIEW: int = 1
     DAILY_LIMIT_RESUME: int = 1
     DAILY_LIMIT_ROADMAP: int = 1
-    DAILY_LIMIT_LINKEDIN: int = 2
-    DAILY_LIMIT_MARKET: int = 2
+    DAILY_LIMIT_LINKEDIN: int = 1
+    DAILY_LIMIT_MARKET: int = 1
 
     # ── Gap Block Days ───────────────────────────────────────────────────────
-    GAP_BLOCK_DAYS_INTERVIEW: int = 5
-    GAP_BLOCK_DAYS_ROADMAP: int = 3
-    GAP_BLOCK_DAYS_RESUME: int = 1
-    GAP_BLOCK_DAYS_LINKEDIN: int = 1
+    GAP_BLOCK_DAYS_INTERVIEW: int = 7
+    GAP_BLOCK_DAYS_ROADMAP: int = 5
+    GAP_BLOCK_DAYS_RESUME: int = 5
+    GAP_BLOCK_DAYS_LINKEDIN: int = 0
 
     @field_validator("SECRET_KEY", mode="before")
     @classmethod
@@ -118,21 +118,25 @@ class Settings(BaseSettings):
     @field_validator("LLM_PROVIDERS_ORDER", mode="after")
     @classmethod
     def parse_llm_providers_order(cls, v: Union[str, list[str]]) -> list[str]:
+        def _norm(item: str) -> str:
+            cleaned = item.strip().lower()
+            return "google" if cleaned == "gemini" else cleaned
+
         if isinstance(v, str):
             if not v.strip():
-                return ["groq", "openrouter"]
+                return ["groq", "google"]
             if v.strip().startswith("["):
                 try:
                     import json
                     parsed = json.loads(v)
                     if isinstance(parsed, list):
-                        return [str(p).strip() for p in parsed if str(p).strip()]
+                        return [_norm(str(p)) for p in parsed if str(p).strip()]
                 except Exception:
                     pass
-            return [p.strip() for p in v.split(",") if p.strip()]
+            return [_norm(p) for p in v.split(",") if p.strip()]
         elif isinstance(v, list):
-            return [str(p).strip() for p in v if str(p).strip()]
-        return ["groq", "openrouter"]
+            return [_norm(str(p)) for p in v if str(p).strip()]
+        return ["groq", "google"]
 
     @model_validator(mode="after")
     def validate_and_normalize(self) -> "Settings":
@@ -165,19 +169,24 @@ class Settings(BaseSettings):
 
     def get_llm_config(self, provider: Optional[str] = None) -> dict:
         """
-        Returns technical parameters for LLM providers (Groq, OpenRouter).
+        Returns technical parameters for LLM providers (Groq, Google Gemini).
         If provider is None, uses the default from LLM_PROVIDER env.
         """
-        active_provider = provider or self.LLM_PROVIDER
+        active_provider = (provider or self.LLM_PROVIDER or "groq").strip().lower()
+        if active_provider == "gemini":
+            active_provider = "google"
 
-        if active_provider == "openrouter":
+        primary_google_model = self.GOOGLE_MODEL.split(",")[0].strip() if self.GOOGLE_MODEL else ""
+        primary_groq_model = self.GROQ_MODEL.split(",")[0].strip() if self.GROQ_MODEL else ""
+
+        if active_provider == "google":
             return {
                 "config_list": [{
-                    "model": self.OPENROUTER_MODEL,
-                    "api_key": self.OPENROUTER_API_KEY,
-                    "base_url": self.OPENROUTER_BASE_URL,
+                    "model": primary_google_model,
+                    "api_key": self.GOOGLE_API_KEY,
+                    "base_url": self.GOOGLE_BASE_URL,
                     "api_type": "openai",
-                    "price": [0.0, 0.0],
+                    "price": [0.000075, 0.0003],
                 }],
                 "temperature": 0.7,
                 "timeout": 120,
@@ -188,7 +197,7 @@ class Settings(BaseSettings):
         elif active_provider == "groq":
             return {
                 "config_list": [{
-                    "model": self.GROQ_MODEL,
+                    "model": primary_groq_model,
                     "api_key": self.GROQ_API_KEY,
                     "base_url": "https://api.groq.com/openai/v1",
                     "api_type": "openai",
@@ -201,9 +210,9 @@ class Settings(BaseSettings):
             }
 
         else:
-            default_key = self.OPENROUTER_API_KEY or self.GROQ_API_KEY
-            default_base = self.OPENROUTER_BASE_URL if self.OPENROUTER_API_KEY else "https://api.groq.com/openai/v1"
-            default_model = self.OPENROUTER_MODEL if self.OPENROUTER_API_KEY else self.GROQ_MODEL
+            default_key = self.GROQ_API_KEY or self.GOOGLE_API_KEY
+            default_base = "https://api.groq.com/openai/v1" if self.GROQ_API_KEY else self.GOOGLE_BASE_URL
+            default_model = primary_groq_model if self.GROQ_API_KEY else primary_google_model
             return {
                 "config_list": [{
                     "model": default_model,
@@ -226,14 +235,13 @@ class Settings(BaseSettings):
     @property
     def is_configured(self) -> bool:
         """Returns True if at least one LLM provider API key is set."""
-        return bool(self.GROQ_API_KEY or self.OPENROUTER_API_KEY)
+        return bool(self.GROQ_API_KEY or self.GOOGLE_API_KEY)
 
     @property
     def active_model(self) -> str:
-        """Returns the currently active model name for logging."""
-        if self.LLM_PROVIDER == "openrouter":
-            return self.OPENROUTER_MODEL
-        return self.GROQ_MODEL
+        """Returns the currently active primary model name for logging."""
+        raw = self.GOOGLE_MODEL if self.LLM_PROVIDER in ("google", "gemini") else self.GROQ_MODEL
+        return raw.split(",")[0].strip() if raw else ""
 
 
 @lru_cache()

@@ -25,11 +25,20 @@ DAILY_LIMITS: dict[str, int] = {
 }
 
 GAP_BLOCK_DAYS: dict[str, int] = {
-    "interview": settings.GAP_BLOCK_DAYS_INTERVIEW,
-    "roadmap": settings.GAP_BLOCK_DAYS_ROADMAP,
-    "resume": settings.GAP_BLOCK_DAYS_RESUME,
-    "linkedin": settings.GAP_BLOCK_DAYS_LINKEDIN,
+    feature: days
+    for feature, days in {
+        "interview": settings.GAP_BLOCK_DAYS_INTERVIEW,
+        "roadmap": settings.GAP_BLOCK_DAYS_ROADMAP,
+        "resume": settings.GAP_BLOCK_DAYS_RESUME,
+        "linkedin": settings.GAP_BLOCK_DAYS_LINKEDIN,
+    }.items()
+    if days and days > 0
 }
+
+
+def _gap_block_days(feature: str) -> int:
+    days = GAP_BLOCK_DAYS.get(feature, 0)
+    return int(days) if isinstance(days, int) and days > 0 else 0
 
 # ── Redis Connection ──────────────────────────────────────────────────────────
 REDIS_URL = settings.REDIS_URL or os.getenv("REDIS_URL", "")
@@ -104,8 +113,8 @@ def increment_usage(user_id: str | int, feature: str) -> int:
             logger.info(f"[rate_limit] Redis increment: user={uid} feature={feature} count={new_count}")
 
             # Enforce multi-day gap block ONLY if limit is reached
-            if feature in GAP_BLOCK_DAYS and new_count >= DAILY_LIMITS.get(feature, 1):
-                days = GAP_BLOCK_DAYS[feature]
+            days = _gap_block_days(feature)
+            if days > 0 and new_count >= DAILY_LIMITS.get(feature, 1):
                 seconds = days * 24 * 3600
                 try:
                     redis_client.set(f"usage_block:{uid}:{feature}", "blocked", ex=seconds)
@@ -130,8 +139,8 @@ def increment_usage(user_id: str | int, feature: str) -> int:
     logger.info(f"[rate_limit] In-memory increment: user={uid} feature={feature} count={new_count}")
 
     # Enforce multi-day gap block ONLY if limit is reached
-    if feature in GAP_BLOCK_DAYS and new_count >= DAILY_LIMITS.get(feature, 1):
-        days = GAP_BLOCK_DAYS[feature]
+    days = _gap_block_days(feature)
+    if days > 0 and new_count >= DAILY_LIMITS.get(feature, 1):
         if uid not in _usage_block_fallback:
             _usage_block_fallback[uid] = {}
         _usage_block_fallback[uid][feature] = {
@@ -151,10 +160,11 @@ def check_daily_limit(user_id: str | int, feature: str) -> None:
         return
 
     uid = str(user_id)
+    feature_display = feature.replace("_", " ").title()
 
     # Check multi-day gap block
-    if feature in GAP_BLOCK_DAYS:
-        days = GAP_BLOCK_DAYS[feature]
+    days = _gap_block_days(feature)
+    if days > 0:
         day_str = f"{days} days" if days > 1 else "day"
         checked_block = False
 
@@ -165,7 +175,7 @@ def check_daily_limit(user_id: str | int, feature: str) -> None:
                     logger.warning(f"[rate_limit] {days}-DAY GAP ACTIVE user={user_id} feature={feature}")
                     raise HTTPException(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                        detail=f"This feature can only be accessed once every {day_str}. Please try again later.",
+                        detail=f"{feature_display} can only be accessed once every {day_str}. Please try again later.",
                     )
                 checked_block = True
             except HTTPException:
@@ -181,7 +191,7 @@ def check_daily_limit(user_id: str | int, feature: str) -> None:
                     logger.warning(f"[rate_limit] In-memory {days}-day gap active user={user_id} feature={feature}")
                     raise HTTPException(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                        detail=f"This feature can only be accessed once every {day_str}. Please try again later.",
+                        detail=f"{feature_display} can only be accessed once every {day_str}. Please try again later.",
                     )
                 else:
                     _usage_block_fallback.get(uid, {}).pop(feature, None)
@@ -193,13 +203,13 @@ def check_daily_limit(user_id: str | int, feature: str) -> None:
     current = get_usage(user_id, feature)
 
     if current >= limit:
-        feature_display = feature.replace("_", " ").title()
+        unit = "use" if limit == 1 else "uses"
         logger.warning(f"[rate_limit] LIMIT REACHED user={user_id} feature={feature} limit={limit}")
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
                 f"Your daily limit for {feature_display} has been reached "
-                f"({limit} uses/day). Please try again tomorrow."
+                f"({limit} {unit}/day). Please try again tomorrow."
             ),
         )
 
@@ -208,7 +218,7 @@ def is_gap_blocked(user_id: str | int, feature: str) -> bool:
     """Return True if the user is currently under a gap block for this feature."""
     if settings.DEBUG:
         return False
-    if feature not in GAP_BLOCK_DAYS:
+    if _gap_block_days(feature) <= 0:
         return False
 
     uid = str(user_id)
@@ -231,7 +241,7 @@ def is_gap_blocked(user_id: str | int, feature: str) -> bool:
 
 def get_gap_block_remaining_seconds(user_id: str | int, feature: str) -> Optional[int]:
     """Return seconds remaining on a gap block for this feature, or None if not blocked."""
-    if settings.DEBUG or feature not in GAP_BLOCK_DAYS:
+    if settings.DEBUG or _gap_block_days(feature) <= 0:
         return None
 
     uid = str(user_id)

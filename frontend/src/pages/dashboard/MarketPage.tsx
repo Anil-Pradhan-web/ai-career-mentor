@@ -36,10 +36,11 @@ function normaliseTrends(raw: any, fallbackRole: string, fallbackLocation: strin
   return {
     role: raw.role || fallbackRole,
     location: raw.location || fallbackLocation,
+    seniority: raw.seniority ?? undefined,
     market_trend: raw.market_trend || "Stable Demand",
     salary_range,
-    hiring_volume: raw.hiring_volume ?? null,
-    summary: raw.summary ?? null,
+    hiring_volume: raw.hiring_volume ?? undefined,
+    summary: raw.summary ?? undefined,
     hiring_companies,
     historical_salary: raw.historical_salary || [],
     historical_hiring: raw.historical_hiring || [],
@@ -47,8 +48,10 @@ function normaliseTrends(raw: any, fallbackRole: string, fallbackLocation: strin
     top_skills_freq,
     sources: raw.sources || [],
     is_live: raw.is_live ?? false,
-    data_source: raw.data_source ?? null,
-    provider: raw.provider ?? null,
+    data_source: raw.data_source ?? undefined,
+    provider: raw.provider ?? undefined,
+    negotiation_tactics: raw.negotiation_tactics ?? undefined,
+    emerging_signals: Array.isArray(raw.emerging_signals) ? raw.emerging_signals : [],
   };
 }
 
@@ -104,6 +107,10 @@ export default function MarketPage() {
   const openHistoryItem = (item: MarketHistoryItem) => {
     setRole(item.target_role);
     setLocation(item.location);
+    const savedSeniority = String((item.analysis as any)?.seniority || "").toLowerCase();
+    if (savedSeniority === "junior" || savedSeniority === "intern") setSeniority("Junior");
+    else if (savedSeniority === "senior") setSeniority("Senior");
+    else if (savedSeniority === "mid" || savedSeniority === "middle") setSeniority("Mid");
     setTrends(normaliseTrends(item.analysis, item.target_role, item.location));
     setStatus("done");
     setShowHistory(false);

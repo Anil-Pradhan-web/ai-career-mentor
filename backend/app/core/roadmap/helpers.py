@@ -174,7 +174,13 @@ def normalise_week(raw_week: dict, idx: int) -> dict:
             }
         ]
 
-    raw_week["curated_resources"] = raw_week.get("curated_resources", [])
+    for query_field in ("youtube_query", "article_query", "github_keywords", "practice_query"):
+        val = raw_week.get(query_field)
+        if val is not None and str(val).strip():
+            raw_week[query_field] = " ".join(str(val).split()).strip()
+
+    prac = raw_week.get("practice_resources", [])
+    raw_week["practice_resources"] = [str(p) for p in prac if p] if isinstance(prac, list) else []
     raw_week["completed"] = raw_week.get("completed", False)
     return raw_week
 # ─────────────────────────────────────────────────────────────────────────────
@@ -184,24 +190,99 @@ def normalise_week(raw_week: dict, idx: int) -> dict:
 _STOPWORDS = {
     "and", "the", "for", "with", "of", "to", "in", "a", "an", "on", "using",
     "basics", "fundamentals", "skills", "skill", "learning", "advanced",
-    "introduction", "intro",
+    "introduction", "intro", "tooling", "tools",
+}
+
+_GAP_TOPIC_ALIASES: dict[str, set[str]] = {
+    "hugging face": {"nlp", "transformers", "llm"},
+    "huggingface": {"nlp", "transformers", "llm"},
+    "langchain": {"llm", "agents", "orchestration", "prompt"},
+    "langgraph": {"llm", "agents", "orchestration"},
+    "pinecone": {"vector", "databases"},
+    "milvus": {"vector", "databases"},
+    "chroma": {"vector", "databases"},
+    "chromadb": {"vector", "databases"},
+    "faiss": {"vector", "databases"},
+    "qdrant": {"vector", "databases"},
+    "llmops": {"mlops", "registry", "model"},
+    "weights": {"mlops", "registry", "model"},
+    "langsmith": {"mlops", "agents", "llm"},
+    "lora": {"fine-tuning", "peft", "llm"},
+    "peft": {"fine-tuning", "adapters", "llm"},
+    "fine-tuning": {"lora", "peft", "llm"},
+    "fine tuning": {"lora", "peft", "llm"},
+    "rag": {"vector", "databases", "llm"},
+    "fastapi": {"restful", "apis", "python"},
+    "kubernetes": {"containers", "docker", "devops"},
+    "k8s": {"kubernetes", "containers", "docker"},
+    "ci/cd": {"deployment", "devops", "github"},
+    "cicd": {"deployment", "devops", "github"},
+    # Role & domain mappings
+    "cybersecurity": {"owasp", "threat", "siem", "security", "kali", "nmap", "firewall", "devsecops", "cryptography", "iam"},
+    "security engineer": {"owasp", "threat", "siem", "security", "kali", "devsecops", "cryptography", "firewall"},
+    "penetration tester": {"kali", "nmap", "burp", "owasp", "pentesting"},
+    "infosec": {"owasp", "threat", "siem", "security", "cryptography"},
+    "generative ai": {"llm", "lora", "peft", "prompt", "rag", "agents", "transformers"},
+    "genai": {"llm", "lora", "peft", "prompt", "rag", "agents"},
+    "data scientist": {"pandas", "statistics", "sql", "xgboost", "scikit-learn", "analytics"},
+    "data analyst": {"pandas", "statistics", "sql", "analytics", "kpis"},
+    "data engineer": {"airflow", "etl", "spark", "dbt", "warehousing", "sql"},
+    "deep learning": {"pytorch", "tensorflow", "cnns", "transformers"},
+    "computer vision": {"opencv", "cnns", "yolo"},
+    "nlp engineer": {"nlp", "transformers", "tokenization", "attention"},
+    "mlops": {"mlops", "mlflow", "dvc", "registry", "docker", "kubernetes"},
+    "site reliability": {"availability", "prometheus", "grafana", "chaos", "monitoring", "kubernetes"},
+    "sre": {"availability", "prometheus", "grafana", "chaos", "monitoring", "kubernetes"},
+    "cloud engineer": {"aws", "terraform", "docker", "kubernetes", "migrations"},
+    "cloud architect": {"aws", "terraform", "system", "availability", "microservices"},
+    "devops": {"docker", "kubernetes", "terraform", "ci-cd", "aws", "prometheus", "grafana"},
+    "solutions architect": {"system", "design", "microservices", "aws", "availability"},
+    "product manager": {"product", "prds", "agile", "kpis", "research", "competitive"},
+    "ui/ux": {"wireframing", "flows", "figma", "research"},
+    "blockchain": {"ethereum", "solidity", "web3", "solana", "tokenomics", "rollups"},
+    "game developer": {"unity", "unreal", "scripting"},
+    "ar/vr": {"webxr", "arcore", "arkit", "spatial"},
+    "embedded": {"embedded", "rtos"},
+    "robotics": {"ros", "kinematics", "robotics"},
+    "qa": {"selenium", "jest", "load", "automation", "testing"},
+    "test engineer": {"selenium", "jest", "load", "automation", "testing"},
 }
 
 
-def _tokenize(text: str) -> set[str]:
-    """Lowercase, strip non-alphanumerics, drop common filler words."""
-    words = re.findall(r"[a-z0-9+#.]+", text.lower())
-    return {w for w in words if w and w not in _STOPWORDS and len(w) > 1}
+def _normalize_unicode_hyphens(text: str) -> str:
+    return re.sub(r"[\u2010-\u2015\u2212]", "-", text or "")
+
+
+def _tokenize(text: str, expand_aliases: bool = False) -> set[str]:
+    """Lowercase, normalize dashes, drop common filler words, optionally expand semantic aliases."""
+    normalized = _normalize_unicode_hyphens(text).lower()
+    words = re.findall(r"[a-z0-9+#./-]+", normalized)
+    tokens: set[str] = set()
+    for w in words:
+        w = w.strip(".-/")
+        if w and w not in _STOPWORDS and len(w) > 1:
+            tokens.add(w)
+            if "/" in w:
+                tokens.update(p for p in w.split("/") if len(p) > 1 and p not in _STOPWORDS)
+
+    if expand_aliases:
+        expanded = set(tokens)
+        for key, extras in _GAP_TOPIC_ALIASES.items():
+            if key in normalized or key in tokens:
+                expanded.update(extras)
+        return expanded
+    return tokens
 
 
 def score_gap_topic_relevance(skill_gap: str, topic: str) -> float:
     """
     Score how relevant a curated topic is to a skill gap (0.0 - 1.0).
-    Uses token overlap with partial (prefix) matching for compound terms.
+    Uses semantic alias expansion for the gap plus partial (prefix) matching.
     """
-    gap_tokens = _tokenize(skill_gap)
-    topic_tokens = _tokenize(topic)
-    if not gap_tokens or not topic_tokens:
+    base_gap_tokens = _tokenize(skill_gap, expand_aliases=False)
+    gap_tokens = _tokenize(skill_gap, expand_aliases=True)
+    topic_tokens = _tokenize(topic, expand_aliases=False)
+    if not base_gap_tokens or not topic_tokens:
         return 0.0
 
     score = 0.0
@@ -212,29 +293,7 @@ def score_gap_topic_relevance(skill_gap: str, topic: str) -> float:
             elif len(g) >= 4 and (g.startswith(t) or t.startswith(g)):
                 # Partial match, e.g. "authentication" ~ "auth"
                 score += 0.6
-    return min(score / len(gap_tokens), 1.0)
-
-
-def filter_curated_topics_by_gaps(
-    curated_topics: list[str],
-    skill_gaps: list[str],
-    top_n_per_gap: int = 3,
-) -> dict[str, list[str]]:
-    """
-    Map each skill gap to its top-N most relevant curated topics.
-    Returns {skill_gap: [topic1, topic2, ...]} — gaps with no relevant
-    curated topic map to an empty list.
-    """
-    mapping: dict[str, list[str]] = {}
-    for gap in skill_gaps:
-        scored = [
-            (topic, score_gap_topic_relevance(gap, topic))
-            for topic in curated_topics
-        ]
-        scored = [(t, s) for t, s in scored if s > 0.0]
-        scored.sort(key=lambda x: x[1], reverse=True)
-        mapping[gap] = [t for t, _ in scored[:top_n_per_gap]]
-    return mapping
+    return min(score / len(base_gap_tokens), 1.0)
 
 
 def find_closest_skill_gap(skill_gap_field: str, skill_gaps: list[str]) -> str | None:
@@ -308,7 +367,7 @@ def generate_fallback_roadmap(target_role: str, skill_gaps: list[str]) -> list[d
     for i in range(8):
         week_num = i + 1
 
-        gap_index = min(i // 2, len(gaps) - 1)
+        gap_index = min((i * len(gaps)) // 8, len(gaps) - 1)
         current_gap = gaps[gap_index]
 
         if week_num == 1:
@@ -381,49 +440,129 @@ def generate_fallback_roadmap(target_role: str, skill_gaps: list[str]) -> list[d
                     "answer_hint": f"Discuss caching, profiling bottlenecks, modular abstraction, and system reliability."
                 }
             ],
-            "curated_resources": []
+            "youtube_query": f"{topic} {target_role} full tutorial",
+            "article_query": f"{topic} {current_gap} official documentation architecture guide",
+            "github_keywords": f"{_short_gap_label(current_gap)} {target_role}",
+            "practice_query": f"{topic} {current_gap}",
         })
 
     return weeks
 
 
-def build_validated_weeks(raw_content: str) -> list[dict]:
-    """Parse raw JSON content and normalise into exactly 8 validated weeks."""
+def _short_gap_label(gap: str) -> str:
+    """Compact label for synthetic stage titles when a gap has parenthetical examples."""
+    clean = " ".join(_normalize_unicode_hyphens(gap).split()).strip()
+    core = clean.split(" (")[0].strip()
+    return core if len(core) >= 3 else clean
+
+
+def build_validated_weeks(
+    raw_content: str,
+    target_role: str = "Target Role",
+    skill_gaps: list[str] | None = None,
+) -> list[dict]:
+    """
+    Parse raw JSON content and normalise into exactly 8 validated, distinct weeks.
+    When an LLM returns fewer than 8 weeks, missing slots prioritize uncovered skill gaps
+    and curated topics instead of duplicating the last week repeatedly.
+    """
     raw_weeks = parse_agent_json(raw_content)
     if not raw_weeks:
         raise ValueError("Agent returned an empty roadmap.")
 
     weeks = [normalise_week(w, idx) for idx, w in enumerate(raw_weeks)]
 
-    # Robust length adjustment to guarantee exactly 8 weeks
-    if len(weeks) != 8:
-        logger.warning(f"Agent returned {len(weeks)} weeks instead of 8. Adjusting...")
-        if len(weeks) < 8:
-            # Pad with additional weeks
-            last_week = weeks[-1] if weeks else {}
-            while len(weeks) < 8:
-                new_week = last_week.copy() if last_week else {}
-                new_week["week"] = len(weeks) + 1
-                new_week["topic"] = f"Advanced Deep Dive in {last_week.get('topic', 'Target Role')}"
-                new_week["mini_project"] = f"Build an advanced capstone component expanding on: {last_week.get('mini_project', 'previous project')}"
-                new_week["estimated_hours"] = max(8, last_week.get("estimated_hours", 10))
-                new_week["why_it_matters"] = "Consolidating and extending your skills is critical for senior-level proficiency."
-                new_week["success_criteria"] = "Extend the previous project with additional features."
-                new_week["skill_gap_addressed"] = last_week.get("skill_gap_addressed", "Advanced Architecture")
-                new_week["resource_search_queries"] = last_week.get("resource_search_queries", [])
-                new_week["explore_more_questions"] = last_week.get("explore_more_questions", [])
-                weeks.append(new_week)
-        else:
-            # Truncate to 8
-            weeks = weeks[:8]
+    if len(weeks) < 8:
+        logger.warning(f"Agent returned {len(weeks)} weeks instead of 8. Completing remaining weeks cleanly...")
+        used_topics = {str(w.get("topic", "")).strip().lower() for w in weeks if w.get("topic")}
+        role_label = (target_role or "Target Role").strip()
 
-    # Re-normalize and validate fields
+        clean_gaps = [
+            " ".join(str(g).split()).strip()
+            for g in (skill_gaps or [])
+            if str(g).strip()
+        ]
+        if not clean_gaps:
+            clean_gaps = [
+                str(w.get("skill_gap_addressed")).strip()
+                for w in weeks
+                if str(w.get("skill_gap_addressed", "")).strip()
+            ] or [role_label]
+
+        # Prioritize gaps not yet covered by existing LLM weeks
+        covered_gap_keys = set()
+        for w in weeks:
+            sg = str(w.get("skill_gap_addressed", "")).strip().lower()
+            matched_gap = find_closest_skill_gap(sg, clean_gaps) if clean_gaps else None
+            if sg in {g.lower() for g in clean_gaps}:
+                covered_gap_keys.add(sg)
+            elif matched_gap:
+                covered_gap_keys.add(matched_gap.lower())
+
+        uncovered_gaps = [g for g in clean_gaps if g.lower() not in covered_gap_keys]
+        filler_queue: list[str] = list(uncovered_gaps)
+        for g in clean_gaps:
+            if len(filler_queue) + len(weeks) >= 8:
+                break
+            if g not in filler_queue:
+                filler_queue.append(g)
+
+        fallback_templates = generate_fallback_roadmap(role_label, filler_queue or clean_gaps)
+
+        slot = 0
+        while len(weeks) < 8:
+            week_num = len(weeks) + 1
+            gap = filler_queue[slot] if slot < len(filler_queue) else clean_gaps[slot % len(clean_gaps)]
+            gap_short = _short_gap_label(gap)
+            template = fallback_templates[(week_num - 1) % len(fallback_templates)]
+
+            stage_candidates = [
+                f"{gap_short} Core Implementation",
+                f"Production Integration for {gap_short}",
+                f"Testing & Hardening {gap_short}",
+                f"Scalability & Optimization in {gap_short}",
+                f"{role_label} End-to-End Capstone",
+                f"{gap_short} Architecture & Deployment",
+            ]
+            chosen_topic = None
+            for cand in stage_candidates:
+                if cand.lower() not in used_topics:
+                    chosen_topic = cand
+                    break
+            if not chosen_topic:
+                chosen_topic = f"{gap_short} Practice Module (Week {week_num})"
+
+            used_topics.add(chosen_topic.lower())
+            new_week = normalise_week(
+                {
+                    "week": week_num,
+                    "topic": chosen_topic,
+                    "skill_gap_addressed": gap,
+                    "estimated_hours": template.get("estimated_hours", 12),
+                    "mini_project": (
+                        f"Build a practical {gap_short} module applying {chosen_topic} "
+                        f"toward {role_label} workflows."
+                    ),
+                    "success_criteria": template.get(
+                        "success_criteria",
+                        f"Working {gap_short} implementation verified with automated checks.",
+                    ),
+                    "why_it_matters": (
+                        f"Closing the {gap} gap with hands-on {chosen_topic} experience "
+                        f"directly strengthens {role_label} readiness."
+                    ),
+                },
+                len(weeks),
+            )
+            weeks.append(new_week)
+            slot += 1
+    elif len(weeks) > 8:
+        weeks = weeks[:8]
+
     for i, week in enumerate(weeks):
         week["week"] = i + 1
-
-        # Ensure non-empty topic and mini_project
         if not str(week.get("topic", "")).strip():
-            week["topic"] = f"Specialized Training in Target Role (Week {i + 1})"
+            week["topic"] = f"Specialized Training in {target_role} (Week {i + 1})"
         if not str(week.get("mini_project", "")).strip():
             week["mini_project"] = "Build a hands-on implementation project using the week's technology."
 

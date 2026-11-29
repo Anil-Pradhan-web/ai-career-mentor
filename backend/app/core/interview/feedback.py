@@ -27,8 +27,11 @@ def build_structured_feedback_prompt(
         f"You are the Senior Hiring Committee and Staff Technical Director at {company}.\n"
         f"Role: {role} ({role_level.capitalize()} level) | Interview: {interview_type.upper()}\n\n"
         f"SCORING RUBRIC:\n{rubric}\n\n"
-        "Your task: produce a comprehensive, 360-degree candidate evaluation scorecard based on the interview transcript.\n"
-        "Be objective, constructive, and rigorous according to real industry hiring standards.\n\n"
+        "Your task: produce an objective, accuracy-grounded 360-degree candidate evaluation scorecard based STRICTLY on the interview transcript and `phase_evaluations` evidence.\n"
+        "ACCURACY RULES:\n"
+        "- Never invent strengths or answers the candidate did not actually give.\n"
+        "- Penalize skipped, incorrect, shallow, or off-topic answers honestly against the rubric.\n"
+        "- If the candidate ended early with fewer answered rounds than `total_questions`, account for incomplete coverage in summary and scores.\n\n"
         "Return ONLY a single valid JSON object with EXACTLY this structure:\n"
         "{\n"
         '  "overall_score": 82.0,\n'
@@ -198,18 +201,53 @@ def average_phase_scores(phase_scores: list[float]) -> float | None:
     return round(sum(phase_scores) / len(phase_scores), 1)
 
 
-def combine_final_score(report_score: float | None, phase_scores: list[float]) -> float:
-    """Blend holistic report score with per-phase evidence."""
+def verdict_from_score(score: float, is_incomplete: bool = False) -> str:
+    """Map numeric 0-100 score consistently to standardized hiring verdict."""
+    if is_incomplete and score < 50:
+        return "Incomplete"
+    if score >= 88:
+        return "Strong Hire"
+    if score >= 75:
+        return "Hire"
+    if score >= 65:
+        return "Leaning Hire"
+    if score >= 50:
+        return "Leaning No Hire"
+    return "No Hire"
+
+
+def combine_final_score(
+    report_score: float | None,
+    phase_scores: list[float],
+    answered_count: int | None = None,
+    total_questions: int | None = None,
+) -> float:
+    """Blend holistic report score with per-phase evidence and apply fair completion weighting."""
     phase_avg = average_phase_scores(phase_scores)
 
-    if report_score is not None and phase_avg is not None:
-        blended = round(0.6 * report_score + 0.4 * phase_avg, 1)
-        logger.info(f"[interview] Final score = 0.6*report({report_score}) + 0.4*phase_avg({phase_avg}) → {blended}")
-        return blended
-    if report_score is not None:
-        return report_score
-    if phase_avg is not None:
-        return phase_avg
+    if answered_count is not None and answered_count <= 0 and not phase_scores:
+        logger.info("[interview] Zero answered questions — assigning 0.0 final score.")
+        return 0.0
 
-    logger.warning("[interview] No report score and no phase scores — fallback 75.0")
-    return 75.0
+    if report_score is not None and phase_avg is not None:
+        blended = round(0.5 * report_score + 0.5 * phase_avg, 1)
+    elif report_score is not None:
+        blended = report_score
+    elif phase_avg is not None:
+        blended = phase_avg
+    else:
+        logger.warning("[interview] No report score and no phase scores — fallback 75.0")
+        return 75.0
+
+    # Prevent inflated scores on interviews concluded after only 1-2 rounds.
+    if answered_count is not None and total_questions and total_questions > 0 and answered_count < total_questions:
+        completion_ratio = max(0.0, min(1.0, answered_count / total_questions))
+        max_ceiling = round(25.0 + 75.0 * completion_ratio, 1)
+        if blended > max_ceiling:
+            logger.info(
+                f"[interview] Applying incomplete-session ceiling: "
+                f"answered={answered_count}/{total_questions}, {blended} -> {max_ceiling}"
+            )
+            blended = max_ceiling
+
+    return round(max(0.0, min(100.0, blended)), 1)

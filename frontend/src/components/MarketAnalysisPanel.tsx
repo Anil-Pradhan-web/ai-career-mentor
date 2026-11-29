@@ -33,7 +33,7 @@ export default function MarketAnalysisPanel({ data, role }: Props) {
                 const parts = sig.split(":");
                 return {
                     domain: parts.length > 1 ? parts[0].trim() : `Signal ${idx + 1}`,
-                    growth_factor: "+30% YoY",
+                    growth_factor: undefined,
                     recommended_focus: parts.length > 1 ? parts.slice(1).join(":").trim() : sig,
                 };
             }
@@ -64,8 +64,8 @@ export default function MarketAnalysisPanel({ data, role }: Props) {
                             <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#06b6d4", textTransform: "uppercase", letterSpacing: "0.08em" }}>Live Market Intelligence</span>
                         </div>
                         <h2 style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: "1.7rem", fontWeight: 900, margin: 0, letterSpacing: "-0.02em", color: "white" }}>
-                            {data.role || role}
-                            <span style={{ color: "rgba(255,255,255,0.35)", fontWeight: 500, fontSize: "1.1rem", marginLeft: "12px" }}>in {data.location}</span>
+                            {data.role || role}{" "}
+                            <span style={{ color: "rgba(255,255,255,0.35)", fontWeight: 500, fontSize: "1.1rem", marginLeft: "6px" }}>in {data.location}</span>
                         </h2>
                         {data.seniority && (
                             <span style={{ display: "inline-block", marginTop: "8px", padding: "4px 12px", borderRadius: "100px", background: "rgba(168,85,247,0.12)", border: "1px solid rgba(168,85,247,0.25)", color: "#c084fc", fontSize: "0.7rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em" }}>
@@ -140,28 +140,29 @@ export default function MarketAnalysisPanel({ data, role }: Props) {
                     <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "28px" }}>
                         <div style={{ padding: "8px", borderRadius: "10px", background: "rgba(251,191,36,0.1)" }}><Target size={18} color="#fbbf24" /></div>
                         <h4 style={{ color: "white", fontSize: "1.05rem", fontWeight: 800, margin: 0 }}>Core Skill Matrix</h4>
-                        <span style={{ marginLeft: "auto", fontSize: "0.7rem", color: "rgba(255,255,255,0.35)", fontWeight: 600 }}>{skillsList.length} skills</span>
+                        <span style={{ marginLeft: "auto", fontSize: "0.7rem", color: "rgba(255,255,255,0.45)", fontWeight: 600 }}>{skillsList.length} skills · source coverage</span>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                         {skillsList.map((item: any, i: number) => {
-                            const freq = item.frequency || 50;
-                            const isHigh = freq >= 75;
-                            const isMed = freq >= 45 && freq < 75;
-                            const barColor = isHigh ? "#fbbf24" : isMed ? "#06b6d4" : "rgba(255,255,255,0.25)";
+                            const freq = Math.max(5, Math.min(100, Number(item.frequency ?? 50)));
+                            const isHigh = freq >= 70;
+                            const isMed = freq >= 35 && freq < 70;
+                            const barColor = isHigh ? "#fbbf24" : isMed ? "#06b6d4" : "#818cf8";
+                            const labelColor = isHigh ? "#fcd34d" : isMed ? "#67e8f9" : "#c7d2fe";
                             return (
                                 <div key={i} style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-                                    <span style={{ width: "160px", flexShrink: 0, color: isHigh ? "#fcd34d" : isMed ? "#67e8f9" : "rgba(255,255,255,0.7)", fontWeight: 700, fontSize: "0.9rem", textAlign: "right" }}>
+                                    <span style={{ width: "160px", flexShrink: 0, color: labelColor, fontWeight: 700, fontSize: "0.9rem", textAlign: "right" }}>
                                         {item.skill}
                                     </span>
-                                    <div style={{ flex: 1, height: "10px", borderRadius: "100px", background: "rgba(255,255,255,0.05)", overflow: "hidden" }}>
+                                    <div style={{ flex: 1, height: "10px", borderRadius: "100px", background: "rgba(255,255,255,0.06)", overflow: "hidden" }}>
                                         <div style={{
                                             height: "100%", width: `${freq}%`, borderRadius: "100px",
-                                            background: `linear-gradient(90deg, ${barColor}, ${barColor}88)`,
+                                            background: `linear-gradient(90deg, ${barColor}, ${barColor}99)`,
                                             transition: "width 0.8s cubic-bezier(0.16, 1, 0.3, 1)",
-                                            boxShadow: isHigh ? `0 0 12px ${barColor}44` : "none"
+                                            boxShadow: isHigh ? `0 0 12px ${barColor}44` : `0 0 8px ${barColor}22`
                                         }} />
                                     </div>
-                                    <span style={{ width: "40px", flexShrink: 0, color: "rgba(255,255,255,0.5)", fontSize: "0.8rem", fontWeight: 800, textAlign: "right" }}>
+                                    <span style={{ width: "40px", flexShrink: 0, color: "rgba(255,255,255,0.65)", fontSize: "0.8rem", fontWeight: 800, textAlign: "right" }}>
                                         {freq}%
                                     </span>
                                 </div>
@@ -172,7 +173,7 @@ export default function MarketAnalysisPanel({ data, role }: Props) {
             )}
 
             {/* ── Compensation Negotiation Playbook ───────────────────────── */}
-            {data.negotiation_tactics && (
+            {tactics && (tactics.base_salary_leverage || tactics.equity_and_bonuses || tactics.counter_offer_playbook) && (
                 <div style={{
                     padding: "32px", borderRadius: "24px",
                     background: "rgba(15,23,42,0.6)", border: "1px solid rgba(16,185,129,0.25)"
@@ -189,27 +190,27 @@ export default function MarketAnalysisPanel({ data, role }: Props) {
                         </div>
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px" }}>
-                        {data.negotiation_tactics.base_salary_leverage && (
+                        {tactics.base_salary_leverage && (
                             <div style={{ padding: "16px", borderRadius: "14px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)" }}>
                                 <span style={{ fontSize: "11px", fontWeight: 700, color: "var(--accent-emerald)", textTransform: "uppercase" }}>Base Salary Leverage</span>
                                 <p style={{ fontSize: "13px", color: "var(--fg-secondary)", marginTop: "6px", lineHeight: 1.5 }}>
-                                    {data.negotiation_tactics.base_salary_leverage}
+                                    {tactics.base_salary_leverage}
                                 </p>
                             </div>
                         )}
-                        {data.negotiation_tactics.equity_and_bonuses && (
+                        {tactics.equity_and_bonuses && (
                             <div style={{ padding: "16px", borderRadius: "14px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)" }}>
                                 <span style={{ fontSize: "11px", fontWeight: 700, color: "var(--brand-light)", textTransform: "uppercase" }}>Equity & Bonus Strategy</span>
                                 <p style={{ fontSize: "13px", color: "var(--fg-secondary)", marginTop: "6px", lineHeight: 1.5 }}>
-                                    {data.negotiation_tactics.equity_and_bonuses}
+                                    {tactics.equity_and_bonuses}
                                 </p>
                             </div>
                         )}
-                        {data.negotiation_tactics.counter_offer_playbook && (
+                        {tactics.counter_offer_playbook && (
                             <div style={{ padding: "16px", borderRadius: "14px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)" }}>
                                 <span style={{ fontSize: "11px", fontWeight: 700, color: "var(--accent-amber)", textTransform: "uppercase" }}>Counter-Offer Execution</span>
                                 <p style={{ fontSize: "13px", color: "var(--fg-secondary)", marginTop: "6px", lineHeight: 1.5 }}>
-                                    {data.negotiation_tactics.counter_offer_playbook}
+                                    {tactics.counter_offer_playbook}
                                 </p>
                             </div>
                         )}
@@ -217,8 +218,8 @@ export default function MarketAnalysisPanel({ data, role }: Props) {
                 </div>
             )}
 
-            {/* ── 2026 Emerging Sub-Skills ─────────────────────────────────── */}
-            {data.emerging_signals && data.emerging_signals.length > 0 && (
+            {/* ── Emerging Sub-Skills ─────────────────────────────────── */}
+            {emergingSignals.length > 0 && (
                 <div style={{
                     padding: "32px", borderRadius: "24px",
                     background: "rgba(15,23,42,0.6)", border: "1px solid rgba(59,130,246,0.25)"
@@ -229,13 +230,13 @@ export default function MarketAnalysisPanel({ data, role }: Props) {
                         </div>
                         <div>
                             <h4 style={{ color: "white", fontSize: "1.05rem", fontWeight: 800, margin: 0 }}>
-                                2026 Emerging Sub-Skill Signals
+                                Emerging Sub-Skill Signals
                             </h4>
-                            <p style={{ fontSize: "12px", color: "var(--fg-muted)", margin: 0 }}>High-growth niche capabilities commanding compensation premiums</p>
+                            <p style={{ fontSize: "12px", color: "var(--fg-muted)", margin: 0 }}>Specialized capabilities observed in current listings</p>
                         </div>
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "14px" }}>
-                        {data.emerging_signals.map((signal, idx) => (
+                        {emergingSignals.map((signal: any, idx: number) => (
                             <div key={idx} style={{ padding: "16px", borderRadius: "14px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)" }}>
                                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
                                     <span style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--fg-primary)" }}>{signal.domain}</span>

@@ -111,11 +111,30 @@ def classify_role(role_text: str) -> Dict[str, str]:
 
 
 def _region_for_location(location: str) -> dict:
-    loc_lower = location.lower()
-    city_key = location.split(",")[0].strip().lower()
+    loc_lower = (location or "").lower()
+    city_key = loc_lower.split(",")[0].strip()
     country = CITY_TO_COUNTRY.get(city_key)
     if not country:
-        country = next((v for k, v in CITY_TO_COUNTRY.items() if k in loc_lower), "global")
+        country = next((v for k, v in CITY_TO_COUNTRY.items() if k in loc_lower), None)
+    if not country:
+        country_aliases = {
+            "india": "india",
+            "united states": "usa",
+            "usa": "usa",
+            "united kingdom": "uk",
+            "uk": "uk",
+            "canada": "canada",
+            "australia": "australia",
+            "singapore": "singapore",
+            "germany": "germany",
+            "france": "france",
+            "netherlands": "netherlands",
+            "ireland": "ireland",
+            "uae": "uae",
+            "dubai": "uae",
+            "europe": "europe",
+        }
+        country = next((v for k, v in country_aliases.items() if re.search(rf"\b{re.escape(k)}\b", loc_lower)), "global")
     region = COUNTRY_TO_REGION.get(country, country)
     return REGION_PROFILES.get(region, REGION_PROFILES["global"])
 
@@ -133,7 +152,7 @@ def _salary_unavailable(location: str) -> dict:
 # ─────────────────────────────────────────────────────────────────────────────
 # Structured Extraction Models
 # ─────────────────────────────────────────────────────────────────────────────
-from pydantic import BaseModel, Field, AliasChoices
+from pydantic import BaseModel, Field, AliasChoices, field_validator
 
 class SalaryRangeModel(BaseModel):
     min: Optional[float] = Field(None, description="Minimum salary for this role in the given location, in local currency. Null if unavailable.")
@@ -153,13 +172,108 @@ class SkillFrequencyModel(BaseModel):
         description="Relative frequency or importance of this skill in the listings from 0 to 100"
     )
 
+class NegotiationTacticsModel(BaseModel):
+    base_salary_leverage: Optional[str] = Field(None, description="Role and salary-band negotiation guidance grounded in extracted compensation data.")
+    equity_and_bonuses: Optional[str] = Field(None, description="Bonus/equity context relevant to this role/seniority and employers in the search results.")
+    counter_offer_playbook: Optional[str] = Field(None, description="Practical counter-offer step calibrated to the observed market competitiveness.")
+
+
+class EmergingSignalModel(BaseModel):
+    domain: str = Field(description="Emerging sub-skill or trend explicitly mentioned in the search results for this role.")
+    growth_factor: Optional[str] = Field(default=None, description="Exact growth percentage/metric ONLY if stated in search results; otherwise null.")
+    recommended_focus: str = Field(description="Concrete technical focus derived from the search results.")
+
+
 class MarketIntelligenceModel(BaseModel):
-    salary_range: SalaryRangeModel = Field(description="Salary range details extracted from the search results")
-    market_trend: str = Field(description="Overall demand trend, e.g., 'High demand', 'Stable demand', 'Market slowdown'")
-    hiring_volume: Optional[str] = Field(default=None, description="Estimated hiring volume/openings count, e.g., '1,200+ open roles'")
-    top_skills_freq: List[SkillFrequencyModel] = Field(default_factory=list, description="List of top 5-8 skills in demand with frequency percentage")
-    hiring_companies: List[CompanyHiringModel] = Field(default_factory=list, description="List of top 3-5 real companies actively hiring in the specific location. Avoid generic or global listings unless mentioned.")
-    summary: str = Field(default="", description="A professional 2-3 sentence market summary of this role and location based strictly on facts in the search context.")
+    salary_range: SalaryRangeModel = Field(description="Salary range details extracted strictly for the requested seniority and location from search results.")
+    market_trend: str = Field(default="Stable demand", description="Overall demand trend: 'High demand', 'Stable demand', or 'Moderate demand'")
+    hiring_volume: Optional[str] = Field(default=None, description="String estimate of hiring volume/openings from sources, e.g., '1,200+ open roles' or '5+ active hiring companies'")
+    top_skills_freq: List[SkillFrequencyModel] = Field(default_factory=list, description="Top 5-8 skills explicitly present in the search results context")
+    hiring_companies: List[CompanyHiringModel] = Field(default_factory=list, description="Real employer companies hiring for this role in the target location, strictly verified in search results. Exclude job boards.")
+    summary: str = Field(default="", description="A concise 2-3 sentence market summary strictly grounded in facts from the search context.")
+    negotiation_tactics: Optional[NegotiationTacticsModel] = Field(default=None, description="Optional compensation leverage tactics object grounded in extracted salary band and skills.")
+    emerging_signals: List[EmergingSignalModel] = Field(default_factory=list, description="2-3 niche/emerging sub-skill objects ({domain, growth_factor, recommended_focus}) found directly in retrieved context.")
+
+    @field_validator("market_trend", mode="before")
+    @classmethod
+    def coerce_market_trend(cls, v: Any) -> str:
+        text = str(v or "").strip()
+        return text or "Stable demand"
+
+    @field_validator("hiring_volume", mode="before")
+    @classmethod
+    def coerce_hiring_volume(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        if isinstance(v, (int, float)):
+            return f"{int(v)}+ open roles"
+        text = str(v).strip()
+        return text or None
+
+    @field_validator("negotiation_tactics", mode="before")
+    @classmethod
+    def coerce_negotiation_tactics(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        if isinstance(v, list):
+            items = [str(item).strip() for item in v if str(item).strip()]
+            if not items:
+                return None
+            mapped: Dict[str, Any] = {}
+            if len(items) > 0:
+                mapped["base_salary_leverage"] = items[0]
+            if len(items) > 1:
+                mapped["equity_and_bonuses"] = items[1]
+            if len(items) > 2:
+                mapped["counter_offer_playbook"] = items[2]
+            return mapped
+        return v
+
+    @field_validator("emerging_signals", mode="before")
+    @classmethod
+    def coerce_emerging_signals(cls, v: Any) -> list:
+        if not isinstance(v, list):
+            return []
+        normalized = []
+        for idx, item in enumerate(v):
+            if isinstance(item, str):
+                text = item.strip()
+                if not text:
+                    continue
+                if ":" in text:
+                    domain, focus = text.split(":", 1)
+                    normalized.append({
+                        "domain": domain.strip(),
+                        "growth_factor": None,
+                        "recommended_focus": focus.strip(),
+                    })
+                else:
+                    normalized.append({
+                        "domain": text,
+                        "growth_factor": None,
+                        "recommended_focus": f"Apply {text} across production projects",
+                    })
+            elif isinstance(item, dict):
+                domain = (
+                    item.get("domain")
+                    or item.get("skill")
+                    or item.get("name")
+                    or item.get("trend")
+                    or f"Signal {idx + 1}"
+                )
+                focus = (
+                    item.get("recommended_focus")
+                    or item.get("focus")
+                    or item.get("description")
+                    or f"Build depth in {domain}"
+                )
+                gf = item.get("growth_factor")
+                normalized.append({
+                    "domain": str(domain).strip(),
+                    "growth_factor": str(gf).strip() if gf else None,
+                    "recommended_focus": str(focus).strip(),
+                })
+        return normalized
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -285,58 +399,69 @@ def classify_url(url: str, title: str = "") -> str:
     return "other"
 
 
+_SENIORITY_QUERY_TERMS = {
+    "intern": "Intern Entry Level",
+    "junior": "Junior Entry Level",
+    "mid": "Mid Level",
+    "senior": "Senior",
+}
+
+
 async def get_live_context(role: str, location: str, seniority: Optional[str] = None) -> str:
     if not settings.SERPER_API_KEY and not settings.TAVILY_API_KEY:
         return ""
 
     current_year = datetime.datetime.now().year
-    seniority_phrase = f" {seniority}" if seniority else ""
+    norm_sen = (seniority or "").strip().lower()
+    seniority_phrase = _SENIORITY_QUERY_TERMS.get(norm_sen, seniority.strip() if seniority else "")
+    sen_part = f" {seniority_phrase}" if seniority_phrase else ""
     queries = [
-        f"{role}{seniority_phrase} jobs in {location} hiring openings {current_year}",
-        f"{role} salary and hiring companies in {location}",
+        f"{role}{sen_part} jobs hiring openings in {location} {current_year}",
+        f"{role}{sen_part} salary range and hiring companies in {location} {current_year}",
     ]
 
     all_snippets: List[str] = []
-    flat_results = []
-    seen_urls = set()
+    flat_results: list[dict] = []
+    by_url: dict[str, dict] = {}
 
-    if settings.TAVILY_API_KEY:
-        async with httpx.AsyncClient(timeout=15) as client:
-            calls = await asyncio.gather(
-                *[_tavily_query(client, q) for q in queries],
-                return_exceptions=True,
-            )
-        for res_list in calls:
-            if isinstance(res_list, list):
-                for r in res_list:
-                    url = r.get("url") or r.get("link") or ""
-                    if url and url not in seen_urls:
-                        seen_urls.add(url)
-                        flat_results.append({
-                            "url": url,
-                            "title": r.get("title") or "",
-                            "content": r.get("content") or r.get("snippet") or "",
-                            "raw_content": r.get("raw_content") or "",
-                        })
+    async with httpx.AsyncClient(timeout=15) as client:
+        tasks = []
+        if settings.TAVILY_API_KEY:
+            for q in queries:
+                tasks.append(_tavily_query(client, q))
+        if settings.SERPER_API_KEY:
+            for q in queries:
+                tasks.append(_serper_query(client, q))
 
-    if not flat_results and settings.SERPER_API_KEY:
-        async with httpx.AsyncClient(timeout=15) as client:
-            calls = await asyncio.gather(
-                *[_serper_query(client, q) for q in queries],
-                return_exceptions=True,
-            )
-        for res_list in calls:
-            if isinstance(res_list, list):
-                for r in res_list:
-                    url = r.get("url") or r.get("link") or ""
-                    if url and url not in seen_urls:
-                        seen_urls.add(url)
-                        flat_results.append({
-                            "url": url,
-                            "title": r.get("title") or "",
-                            "content": r.get("content") or r.get("snippet") or "",
-                            "raw_content": "",
-                        })
+        responses = await asyncio.gather(*tasks, return_exceptions=True) if tasks else []
+
+    for res_list in responses:
+        if not isinstance(res_list, list):
+            continue
+        for r in res_list:
+            url = (r.get("url") or r.get("link") or "").strip()
+            if not url:
+                continue
+            existing = by_url.get(url)
+            raw_content = (r.get("raw_content") or "").strip()
+            content = (r.get("content") or r.get("snippet") or "").strip()
+            title = (r.get("title") or "").strip()
+            if existing:
+                if raw_content and not existing["raw_content"]:
+                    existing["raw_content"] = raw_content
+                if len(content) > len(existing["content"]):
+                    existing["content"] = content
+                if title and not existing["title"]:
+                    existing["title"] = title
+            else:
+                entry = {
+                    "url": url,
+                    "title": title,
+                    "content": content,
+                    "raw_content": raw_content,
+                }
+                by_url[url] = entry
+                flat_results.append(entry)
 
     if not flat_results:
         return ""
@@ -355,11 +480,11 @@ async def get_live_context(role: str, location: str, seniority: Optional[str] = 
             others.append(r)
 
     selected = []
-    selected.extend(job_portals[:3])
-    selected.extend(blogs[:2])
-    if len(selected) < 4:
-        needed = 4 - len(selected)
-        selected.extend(others[:needed])
+    selected.extend(job_portals[:5])
+    if len(selected) < 6:
+        selected.extend(others[: max(1, 6 - len(selected))])
+    if len(selected) < 6:
+        selected.extend(blogs[: 6 - len(selected)])
 
     urls_to_scrape = []
     for r in selected:
@@ -386,14 +511,230 @@ async def get_live_context(role: str, location: str, seniority: Optional[str] = 
     return "\n\n--- LIVE SEARCH RESULT ---\n\n".join(all_snippets)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# DETERMINISTIC EXTRACTION PIPELINE (STUB / FALLBACK FOR SOURCES)
-# ─────────────────────────────────────────────────────────────────────────────
+_NON_EMPLOYER_TOKENS = {
+    "indeed", "ziprecruiter", "glassdoor", "linkedin", "levels.fyi", "levels",
+    "simplyhired", "orbytlabs", "orbyt", "careerbuilder", "monster", "wellfound",
+    "naukri", "ambitionbox", "foundit", "shine", "timesjobs", "builtin", "reddit",
+    "wikipedia", "youtube", "medium", "coursera", "udemy", "unknown", "confidential",
+}
+
+_BAD_HIRING_STATUSES = {"unknown", "recently hired", "n/a", "none", ""}
+
+_DOMAIN_SKILL_CATALOG = [
+    "Python", "C++", "C#", "Go", "Rust", "Java", "JavaScript", "TypeScript",
+    "PyTorch", "TensorFlow", "OpenCV", "CUDA", "YOLO", "ROS", "ONNX",
+    "Computer Vision", "Image Processing", "Signal Processing", "Machine Learning",
+    "Deep Learning", "LLMs", "RAG", "LangChain", "Transformers", "Hugging Face",
+    "React", "Next.js", "Node.js", "FastAPI", "Django", "Spring Boot",
+    "Docker", "Kubernetes", "Terraform", "AWS", "Azure", "GCP",
+    "SQL", "PostgreSQL", "MongoDB", "Redis", "Kafka", "Spark", "Airflow",
+    "Git", "Linux", "CI/CD", "Microservices", "REST API", "GraphQL",
+    "Hardware Acceleration", "FPGA", "Embedded C", "Solidity",
+]
+
+
+def _group_source_documents(context: str) -> list[str]:
+    """Group each SOURCE snippet together with its deep-scraped body per URL."""
+    if not context:
+        return []
+    docs_by_url: dict[str, list[str]] = {}
+    order: list[str] = []
+
+    for chunk in context.split("--- LIVE SEARCH RESULT ---"):
+        text = chunk.strip()
+        if not text:
+            continue
+        url_match = re.search(r"(?:SOURCE:|DEEP SCRAPED:)\s*(https?://[^\s\n]+)", text)
+        key = url_match.group(1).strip() if url_match else f"chunk_{len(order)}"
+        if key not in docs_by_url:
+            docs_by_url[key] = []
+            order.append(key)
+        docs_by_url[key].append(text)
+
+    return ["\n".join(docs_by_url[k]) for k in order if docs_by_url[k]]
+
+
+def _skill_in_text(skill: str, text_lower: str) -> bool:
+    clean = (skill or "").strip()
+    if not clean or not text_lower:
+        return False
+    low = clean.lower()
+    # Strip trailing parenthetical examples when verifying core skill phrase
+    core = low.split(" (")[0].strip()
+    candidates = [low] if core == low or len(core) < 2 else [low, core]
+    for cand in candidates:
+        if any(ch in cand for ch in ("+", "#", ".", "/")):
+            pat = rf"(?<![a-z0-9]){re.escape(cand)}(?![a-z0-9])"
+        elif len(cand) <= 3:
+            pat = rf"\b{re.escape(cand)}\b"
+        else:
+            pat = rf"\b{re.escape(cand)}\b"
+        if re.search(pat, text_lower):
+            return True
+    return False
+
+
+def _ground_skills_in_sources(
+    candidate_skills: list[dict],
+    context: str,
+) -> list[dict]:
+    """Keep only skills verified in retrieved Tavily/Serper sources and score by skill-bearing coverage."""
+    source_docs = _group_source_documents(context)
+    source_lowers = [doc.lower() for doc in source_docs] if source_docs else [context.lower()]
+
+    probe_skills = [str(s.get("skill", "")).strip() for s in (candidate_skills or []) if s.get("skill")] + _DOMAIN_SKILL_CATALOG
+    skill_bearing_docs = [
+        doc_low for doc_low in source_lowers
+        if any(_skill_in_text(sk, doc_low) for sk in probe_skills)
+    ]
+    use_doc_share = len(skill_bearing_docs) >= 2
+    target_docs = skill_bearing_docs if use_doc_share else source_lowers
+    denominator = max(1, len(target_docs))
+
+    seen: set[str] = set()
+    verified: list[dict] = []
+
+    for item in candidate_skills or []:
+        name = str(item.get("skill", "")).strip()
+        if not name or name.lower() in seen:
+            continue
+        hits = sum(1 for doc_low in target_docs if _skill_in_text(name, doc_low))
+        if hits == 0:
+            continue
+        seen.add(name.lower())
+        if use_doc_share:
+            freq = max(20, min(100, round((hits / denominator) * 100)))
+        else:
+            raw_freq = item.get("frequency", 70)
+            freq = max(30, min(95, int(raw_freq) if isinstance(raw_freq, (int, float)) else 70))
+        verified.append({"skill": name, "frequency": freq, "_hits": hits})
+
+    if not verified:
+        for skill in _DOMAIN_SKILL_CATALOG:
+            if skill.lower() in seen:
+                continue
+            hits = sum(1 for doc_low in target_docs if _skill_in_text(skill, doc_low))
+            if hits > 0:
+                seen.add(skill.lower())
+                freq = max(20, min(100, round((hits / denominator) * 100))) if use_doc_share else 75
+                verified.append({"skill": skill, "frequency": freq, "_hits": hits})
+
+    verified.sort(key=lambda s: (s["_hits"], s["frequency"]), reverse=True)
+    return [{"skill": s["skill"], "frequency": s["frequency"]} for s in verified[:8]]
+
+
+_COMPANY_SUFFIX_RE = re.compile(
+    r"\b(?:inc|ltd|llc|corp|corporation|pvt|private|limited|technologies|technology|tech|analytics|solutions|services|labs|ai|systems)\b\.?",
+    re.IGNORECASE,
+)
+
+
+def _company_base_key(name: str) -> str:
+    stripped = _COMPANY_SUFFIX_RE.sub(" ", name.lower())
+    return " ".join(stripped.split()).strip(" .,-|")
+
+
+def _verify_hiring_companies(
+    llm_companies: list[dict],
+    det_companies: list[dict],
+    context: str,
+    location: str,
+) -> list[dict]:
+    """Keep only real employers mentioned in search results, deduplicated cleanly without noisy statuses."""
+    context_lower = (context or "").lower()
+    loc_tokens = {tok.strip().lower() for tok in re.split(r"[,\s]+", location or "") if len(tok.strip()) >= 3}
+
+    verified: list[dict] = []
+
+    for entry in list(llm_companies or []) + list(det_companies or []):
+        if not isinstance(entry, dict):
+            continue
+        name = " ".join(str(entry.get("name", "")).split()).strip(" .,-|")
+        if not name or len(name) < 2:
+            continue
+        name_low = name.lower()
+        if name_low in loc_tokens:
+            continue
+        if any(bad in name_low for bad in _NON_EMPLOYER_TOKENS):
+            continue
+
+        # Must genuinely appear in the search results context
+        if len(name_low) <= 4:
+            found = bool(re.search(rf"\b{re.escape(name_low)}\b", context_lower))
+        else:
+            found = name_low in context_lower
+        if not found:
+            continue
+
+        status_raw = " ".join(str(entry.get("hiring_volume", "")).split()).strip()
+        status = "Active openings" if status_raw.lower() in _BAD_HIRING_STATUSES else status_raw
+
+        base_key = _company_base_key(name)
+        dup_idx = None
+        for idx, existing in enumerate(verified):
+            ex_low = existing["name"].lower()
+            ex_base = _company_base_key(existing["name"])
+            if (
+                name_low == ex_low
+                or (base_key and ex_base and base_key == ex_base)
+                or (len(name_low) >= 4 and name_low in ex_low)
+                or (len(ex_low) >= 4 and ex_low in name_low)
+            ):
+                dup_idx = idx
+                break
+
+        if dup_idx is not None:
+            # Prefer the fuller/more descriptive canonical name (e.g. "Fractal Analytics" over "Fractal")
+            if len(name) > len(verified[dup_idx]["name"]):
+                verified[dup_idx]["name"] = name
+            continue
+
+        verified.append({"name": name, "hiring_volume": status})
+        if len(verified) >= 5:
+            break
+
+    return verified
+
+
+def _trim_salary_outliers(values: list[float], seniority: Optional[str]) -> Tuple[Optional[float], Optional[float]]:
+    """Collapse multi-seniority outliers into a cohesive band matched to requested seniority."""
+    if not values:
+        return None, None
+    clean = sorted(values)
+    sen = (seniority or "").strip().lower()
+    max_spread = 2.6 if sen in ("intern", "junior") else 3.8
+
+    if len(clean) == 1:
+        val = clean[0]
+        return val * 0.85, val * 1.2
+
+    while len(clean) >= 3 and (clean[-1] / max(1.0, clean[0])) > max_spread:
+        if sen in ("intern", "junior"):
+            clean.pop()  # drop senior/staff upper outlier
+        elif sen == "senior":
+            clean.pop(0)  # drop entry/intern lower outlier
+        else:
+            # Drop the outer tail farthest from median
+            mid = clean[len(clean) // 2]
+            if (clean[-1] / max(1.0, mid)) >= (mid / max(1.0, clean[0])):
+                clean.pop()
+            else:
+                clean.pop(0)
+
+    low, high = clean[0], clean[-1]
+    if high / max(1.0, low) > max_spread:
+        if sen in ("intern", "junior"):
+            high = low * max_spread
+        elif sen == "senior":
+            low = high / max_spread
+    return low, high
+
 
 def extract_metrics_deterministic(
     context: str,
     role: str,
     location: str,
+    seniority: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Deterministic extraction pipeline.
@@ -413,7 +754,8 @@ def extract_metrics_deterministic(
         "lead", "manager", "engineer", "developer", "analyst", "intern", "internship",
         "degree", "opportunity", "team", "company", "requirements", "responsibilities",
         "qualifications", "india", "united states", "america", "global", "europe",
-        "bachelor", "master", "phd", "interview", "application", "candidates", "overview"
+        "bachelor", "master", "phd", "interview", "application", "candidates", "overview",
+        "canada", "toronto", "vancouver", "london", "bangalore", "hyderabad", "singapore",
     }
 
     company_patterns = [
@@ -421,14 +763,18 @@ def extract_metrics_deterministic(
         r"([A-Z][A-Za-z0-9&.]+)\s+(?:is|are|has|was|were)\s+(?:hiring|looking|seeking|recruiting)",
         r"([A-Z][A-Za-z0-9&.]+)\s+(?:careers|jobs|openings|positions)",
     ]
-    found_companies = set()
+    raw_companies = []
+    seen_comp = set()
     for pat in company_patterns:
         for match in re.finditer(pat, context):
             name = match.group(1).strip()
-            if len(name) >= 3 and name.lower() not in STOP_COMPANIES:
+            low = name.lower()
+            if len(name) >= 3 and low not in STOP_COMPANIES and low not in seen_comp:
                 if not any(token.lower() in STOP_COMPANIES for token in name.split()):
-                    found_companies.add(name)
-    hiring_companies = [{"name": c, "hiring_volume": "Active openings"} for c in list(found_companies)[:5]]
+                    if not any(bad in low for bad in _NON_EMPLOYER_TOKENS):
+                        seen_comp.add(low)
+                        raw_companies.append({"name": name, "hiring_volume": "Active openings"})
+    hiring_companies = _verify_hiring_companies([], raw_companies, context, location)
 
     # --- Count hiring signals for volume estimate ---
     hiring_signals = len(hiring_companies)
@@ -442,7 +788,7 @@ def extract_metrics_deterministic(
     else:
         hiring_volume = "Active market — see companies and summary"
 
-    # --- Extract salary numbers safely per region ---
+    # --- Extract salary numbers safely per region (ignoring hourly/monthly figures) ---
     salary_min = None
     salary_max = None
     region_currency = region["currency"]
@@ -452,7 +798,7 @@ def extract_metrics_deterministic(
         lakh_matches = re.findall(r"(?:₹|INR|Rs\.?)\s*([\d.]+)\s*(?:-\s*([\d.]+)\s*)?(?:L|Lakh|lakh|LPA|lpa)", context, re.IGNORECASE)
         lpa_bare = re.findall(r"\b([\d.]+)\s*(?:-\s*([\d.]+)\s*)?(?:LPA|lpa)\b", context, re.IGNORECASE)
         all_lakh_matches = lakh_matches + lpa_bare
-        
+
         parsed_inr = []
         for m in all_lakh_matches:
             try:
@@ -476,33 +822,28 @@ def extract_metrics_deterministic(
                 except ValueError:
                     continue
 
-        if len(parsed_inr) >= 2:
-            p_min, p_max = min(parsed_inr), max(parsed_inr)
-            if p_max / max(1.0, p_min) <= 10.0:
-                salary_min, salary_max = p_min, p_max
-        elif len(parsed_inr) == 1:
-            salary_min = parsed_inr[0] * 0.8
-            salary_max = parsed_inr[0] * 1.3
+        salary_min, salary_max = _trim_salary_outliers(parsed_inr, seniority)
     else:
-        usd_matches = re.findall(r"\$([\d,.]+)\s*(k|K)?\b", context)
-        parsed_usd = []
-        for m in usd_matches:
+        annual_matches = re.findall(
+            r"\$([\d,.]+)\s*(k|K)?\b(?!\s*(?:/|per)\s*(?:hr|hour|wk|week|mo|month|day)\b)",
+            context,
+        )
+        parsed_annual = []
+        for m in annual_matches:
             try:
                 raw_num = float(m[0].replace(",", ""))
-                if m[1] or raw_num < 1000.0:
+                is_k = bool(m[1])
+                if not is_k and raw_num < 1000.0:
+                    # Skip small bare $ values unless explicitly marked with K (e.g., $85K vs $40/hr)
+                    continue
+                if is_k:
                     raw_num *= 1000.0
                 if 20000.0 <= raw_num <= 2500000.0:
-                    parsed_usd.append(raw_num)
+                    parsed_annual.append(raw_num)
             except ValueError:
                 continue
 
-        if len(parsed_usd) >= 2:
-            p_min, p_max = min(parsed_usd), max(parsed_usd)
-            if p_max / max(1.0, p_min) <= 10.0:
-                salary_min, salary_max = p_min, p_max
-        elif len(parsed_usd) == 1:
-            salary_min = parsed_usd[0] * 0.85
-            salary_max = parsed_usd[0] * 1.25
+        salary_min, salary_max = _trim_salary_outliers(parsed_annual, seniority)
 
     if salary_min and salary_max and salary_min > 0:
         if salary_min > salary_max:
@@ -536,47 +877,76 @@ def extract_metrics_deterministic(
 # ─────────────────────────────────────────────────────────────────────────────
 
 _SUMMARY_SYSTEM_PROMPT = """\
-You are a professional tech career analyst and structured data extractor.
-Your task is to analyze the provided search results context and extract real market intelligence for the given role and location.
+You are a rigorous tech career analyst extracting strictly verified market intelligence from live Tavily & Serper search results.
 
-RULES — you MUST follow these strictly:
-- Extract ONLY facts found in the context. Never invent data.
-- For hiring_volume: COUNT the number of distinct companies or job listings mentioned. If 5 companies are listed as hiring, say "5+ active hiring companies" or "Multiple openings across top firms". Never return null — always estimate from context.
-- For salary_range: Extract actual numbers from the context. If ranges are found, use them. Only set min/max to null if absolutely no salary data exists.
-- For top_skills_freq: Extract skills mentioned in job descriptions. Assign frequency 80-100 for skills mentioned multiple times, 50-70 for moderate mentions, 20-40 for single mentions.
-- For hiring_companies: List ONLY real companies found in the context with their hiring status.
+STRICT GROUNDING RULES:
+- Extract ONLY facts explicitly supported by the provided search results context. NEVER invent salaries, companies, percentages, or growth numbers.
+- SENIORITY CALIBRATION: Isolate compensation strictly to the requested Seniority level (do NOT mix Staff/Principal salaries into a Junior/Entry range, or Intern hourly rates into Senior base salaries).
+- salary_range: Extract min/max numbers matching the requested seniority and local currency (null if absent or mixed/unclear).
+- market_trend: Always set to one of 'High demand', 'Stable demand', or 'Moderate demand'.
+- hiring_volume: MUST be a STRING estimate from observed listings/companies (e.g. '6+ companies actively hiring' or '120+ open roles').
+- hiring_companies: Real employers explicitly hiring in the target location. Exclude job boards (Indeed, ZipRecruiter, Glassdoor, LinkedIn, Levels.fyi, Orbyt).
+- negotiation_tactics: JSON OBJECT with keys base_salary_leverage, equity_and_bonuses, counter_offer_playbook (or null).
+- emerging_signals: Array of OBJECTS [{"domain": "<sub-skill>", "growth_factor": null, "recommended_focus": "<1 short grounded sentence>"}]. Keep growth_factor null unless an exact number appears in context.
 
-You must populate:
-1. salary_range:
-   - min: minimum salary (float, from context)
-   - max: maximum salary (float, from context)
-   - currency: currency code (e.g. INR, USD, EUR, GBP)
-   - formatted: display format (e.g., '₹10L – ₹20L per annum')
-2. market_trend: 'High demand', 'Stable demand', 'Moderate demand', or 'Market slowdown'
-3. hiring_volume: COUNT-based estimate like '5+ companies actively hiring', 'Multiple openings available', '100+ open roles'. NEVER return null.
-4. top_skills_freq: 5 to 8 skills with frequency 0-100.
-5. hiring_companies: 3 to 5 real companies with hiring_volume description.
-6. summary: 2-3 sentence professional summary of this role+location market.
+Required JSON shape:
+{
+  "salary_range": {"min": null, "max": null, "currency": "USD", "formatted": "<range or unavailable>"},
+  "market_trend": "High demand",
+  "hiring_volume": "<string estimate>",
+  "top_skills_freq": [{"skill": "<skill>", "frequency": 80}],
+  "hiring_companies": [{"name": "<company>", "hiring_volume": "Active openings"}],
+  "summary": "<2-3 sentence grounded summary>",
+  "negotiation_tactics": {
+    "base_salary_leverage": "<string>",
+    "equity_and_bonuses": "<string>",
+    "counter_offer_playbook": "<string>"
+  },
+  "emerging_signals": [
+    {"domain": "<sub-skill>", "growth_factor": null, "recommended_focus": "<string>"}
+  ]
+}
 
-Output ONLY valid JSON — no markdown, no explanation."""
+Output ONLY valid JSON — no markdown fences, no commentary."""
 
 
-def _llm_summary(role: str, location: str, context: str, provider: Optional[str]) -> Any:
-    """Call LLM to write a human-readable summary and extract structured data."""
+def _compact_llm_context(context: str, max_chars: int = 7500) -> str:
+    """Keep proportional excerpts per retrieved source so prompts stay within Groq 8K TPM."""
+    if not context or len(context) <= max_chars:
+        return context
+    docs = _group_source_documents(context)
+    if not docs:
+        return context[:max_chars]
+    per_doc = max(600, max_chars // len(docs))
+    chunks = [doc[:per_doc].strip() for doc in docs]
+    joined = "\n\n---\n\n".join(chunks)
+    return joined[:max_chars]
+
+
+def _llm_summary(
+    role: str,
+    location: str,
+    context: str,
+    provider: Optional[str],
+    seniority: Optional[str] = None,
+) -> Any:
+    """Call LLM to extract strictly search-grounded structured market intelligence."""
     from app.core import llm_client
 
+    compact_context = _compact_llm_context(context)
     user_content = (
         f"Role: {role}\n"
-        f"Location: {location}\n\n"
-        f"Search Results Context:\n{context}\n\n"
-        "Analyze the context and extract real market intelligence according to the structured response model."
+        f"Location: {location}\n"
+        f"Seniority: {seniority or 'mid'}\n\n"
+        f"Search Results Context (Tavily + Serper):\n{compact_context}\n\n"
+        "Analyze the context and extract strictly search-grounded market intelligence matching the JSON schema."
     )
 
     result = llm_client.run_market_intelligence(
         system_prompt=_SUMMARY_SYSTEM_PROMPT,
         user_content=user_content,
         response_model=MarketIntelligenceModel,
-        temperature=0.2,
+        temperature=0.15,
         provider=provider,
     )
 
@@ -603,6 +973,8 @@ def _unavailable_market_response(
             "No live market data could be verified. Configure SERPER_API_KEY or TAVILY_API_KEY "
             "and retry to get real-time salary, hiring, company, and skill signals."
         ),
+        "negotiation_tactics": None,
+        "emerging_signals": [],
         "sources": [],
         "provider": provider or "groq",
         "is_live": False,
@@ -626,22 +998,28 @@ async def get_market_intelligence(
     active_provider = provider or "groq"
     region = _region_for_location(location)
 
-    # 1. Fetch live search context
+    # 1. Fetch live search context from Tavily + Serper concurrently
     context = await get_live_context(role, location, senior_level)
     if not context:
         logger.warning("No live context — returning unavailable response.")
         return _unavailable_market_response(role, location, senior_level, active_provider)
 
-    # 2. Basic deterministic extraction for sources
-    metrics = extract_metrics_deterministic(context, role, location)
+    # 2. Deterministic baseline extraction from retrieved sources
+    metrics = extract_metrics_deterministic(context, role, location, senior_level)
 
-    # 3. LLM structured extraction
-    llm_res = _llm_summary(role, location, context, active_provider)
+    # 3. Single search-grounded LLM structured extraction
+    llm_res = _llm_summary(role, location, context, active_provider, seniority=senior_level)
+    if hasattr(llm_res, "model_dump"):
+        llm_res = llm_res.model_dump()
+
+    negotiation_tactics = None
+    emerging_signals: list[dict] = []
 
     if isinstance(llm_res, dict):
         summary = llm_res.get("summary") or "Live market signals found for this role and location."
-        
-        # Sanity check on LLM-extracted salary_range to prevent cross-currency / scale mixing
+
+        # Sanity check on LLM-extracted salary_range with seniority-aware spread caps
+        max_spread = 2.6 if senior_level in ("intern", "junior") else 3.8
         raw_sr = llm_res.get("salary_range")
         if isinstance(raw_sr, dict):
             s_min = raw_sr.get("min")
@@ -650,14 +1028,12 @@ async def get_market_intelligence(
                 try:
                     s_min = float(s_min)
                     s_max = float(s_max)
-                    # Normalize Lakhs if LLM returned small float in INR region
                     if region["currency"] == "INR":
                         if s_min < 100.0:
                             s_min *= 100000.0
                         if s_max < 100.0:
                             s_max *= 100000.0
-                    # Validate sanity bounds
-                    if s_min <= 0 or s_max / max(1.0, s_min) > 10.0 or s_min > s_max:
+                    if s_min <= 0 or s_min > s_max or (s_max / max(1.0, s_min)) > max_spread:
                         salary_range = metrics["salary_range"]
                     else:
                         sym = region["symbol"]
@@ -669,7 +1045,7 @@ async def get_market_intelligence(
                             "min": s_min,
                             "max": s_max,
                             "currency": region["currency"],
-                            "formatted": raw_sr.get("formatted") or fmt,
+                            "formatted": fmt,
                         }
                 except (ValueError, TypeError):
                     salary_range = metrics["salary_range"]
@@ -681,42 +1057,41 @@ async def get_market_intelligence(
         market_trend = llm_res.get("market_trend") or metrics["market_trend"]
         hiring_volume = llm_res.get("hiring_volume") or metrics["hiring_volume"]
 
-        # If LLM returned empty skills, try to extract from context keywords
-        top_skills_freq = []
-        for s in (llm_res.get("top_skills_freq") or []):
-            if isinstance(s, dict) and "skill" in s:
-                top_skills_freq.append({
-                    "skill": s["skill"],
-                    "frequency": s.get("frequency", 100)
-                })
-        # If still empty, try to pull common tech skills from context
-        if not top_skills_freq:
-            common_skills = ["Python", "Java", "JavaScript", "TypeScript", "React", "Node.js",
-                           "AWS", "Docker", "Kubernetes", "SQL", "MongoDB", "Git",
-                           "REST API", "Microservices", "CI/CD", "Linux", "Go", "C++"]
-            for skill in common_skills:
-                if re.search(r'\b' + re.escape(skill) + r'\b', context, re.IGNORECASE):
-                    top_skills_freq.append({"skill": skill, "frequency": 60})
-                if len(top_skills_freq) >= 6:
-                    break
+        raw_skills = [
+            {"skill": s["skill"], "frequency": s.get("frequency", 70)}
+            for s in (llm_res.get("top_skills_freq") or [])
+            if isinstance(s, dict) and s.get("skill")
+        ]
+        top_skills_freq = _ground_skills_in_sources(raw_skills, context)
 
-        hiring_companies = []
-        for c in (llm_res.get("hiring_companies") or []):
-            if isinstance(c, dict) and "name" in c:
-                hiring_companies.append({
-                    "name": c["name"],
-                    "hiring_volume": c.get("hiring_volume") or "Active openings"
+        llm_companies = [
+            c for c in (llm_res.get("hiring_companies") or [])
+            if isinstance(c, dict) and c.get("name")
+        ]
+        hiring_companies = _verify_hiring_companies(
+            llm_companies, metrics.get("hiring_companies", []), context, location
+        )
+
+        raw_nt = llm_res.get("negotiation_tactics")
+        if isinstance(raw_nt, dict) and any(raw_nt.values()):
+            negotiation_tactics = {
+                k: v for k, v in raw_nt.items()
+                if k in ("base_salary_leverage", "equity_and_bonuses", "counter_offer_playbook") and v
+            } or None
+
+        for sig in (llm_res.get("emerging_signals") or [])[:4]:
+            if isinstance(sig, dict) and sig.get("domain"):
+                emerging_signals.append({
+                    "domain": str(sig["domain"]).strip(),
+                    "growth_factor": str(sig["growth_factor"]).strip() if sig.get("growth_factor") else None,
+                    "recommended_focus": str(sig.get("recommended_focus") or "").strip(),
                 })
-        # If LLM returned no companies, use deterministic extraction
-        if not hiring_companies:
-            hiring_companies = metrics.get("hiring_companies", [])
     else:
-        # Fallback (e.g. in tests where _llm_summary is mocked to return a string)
         summary = llm_res or "Live market signals found for this role and location."
         salary_range = metrics["salary_range"]
         market_trend = metrics["market_trend"]
         hiring_volume = metrics["hiring_volume"]
-        top_skills_freq = metrics["top_skills_freq"]
+        top_skills_freq = _ground_skills_in_sources([], context)
         hiring_companies = metrics["hiring_companies"]
 
     return {
@@ -729,6 +1104,8 @@ async def get_market_intelligence(
         "top_skills_freq": top_skills_freq,
         "hiring_companies": hiring_companies,
         "summary": summary,
+        "negotiation_tactics": negotiation_tactics,
+        "emerging_signals": emerging_signals,
         "sources": metrics["sources"],
         "provider": active_provider,
         "is_live": True,

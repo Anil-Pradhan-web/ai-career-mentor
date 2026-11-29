@@ -1,96 +1,77 @@
-"use client";
-
 import React, { useState } from "react";
 import { ChevronDown } from "lucide-react";
 
 const FAQS = [
   {
-    q: "Is CareerMentor really free?",
-    a: "Yes. The free tier gives you access to all 5 AI agents — 1 resume audit / day, 1 mock interview / 5 days, 1 roadmap / 3 days, 2 LinkedIn reviews / day, and 2 market searches / day. No credit card required.",
+    q: "How do the Free Starter tier limits work?",
+    a: "Starter is completely free with no credit card required and opens all 5 workspaces: 1 Market Intelligence search per day, 1 LinkedIn optimization per day, 1 Resume ATS scan every 5 days, 1 8-Week Roadmap every 5 days, and 1 AI Mock Interview session every 7 days.",
   },
   {
-    q: "How does the resume ATS diagnostic work?",
-    a: "Your resume undergoes comprehensive document parsing and ATS compatibility analysis. We evaluate structural parsing, keyword coverage, and quantifiable accomplishments (such as the Google XYZ formula) to give you an actionable score and targeted bullet rewrites.",
+    q: "What does the Pro plan (₹399/mo or $9/mo) unlock?",
+    a: "Pro removes the 5-day and 7-day cooldown locks and raises daily limits to up to 5 AI Mock Interviews, 5 Resume scans, 5 Career Roadmaps, 10 Live Market searches, and 10 LinkedIn strategy generations per day.",
   },
   {
-    q: "How do the 5 AI agents work together?",
-    a: "Each agent specializes in a distinct career pillar — ATS Resume Diagnostics, Skill Roadmap Architecting, Company Mock Interviews, Real-Time Market Intelligence, and LinkedIn Optimization. They leverage your target role and resume context across independent, on-demand sessions.",
+    q: "How does the mock interview adapt to specific companies?",
+    a: "You can run a 6-round Full Realistic Mock or a 5-step Topic Focus Drill across 100 curated company profiles. A private evaluator scores each turn so follow-ups and hints adapt dynamically, paired with spoken Edge-TTS audio and an integrated Monaco code editor.",
   },
   {
-    q: "How does the mock interview simulation adapt to me?",
-    a: "The interview engine draws context directly from your background and target seniority. Questions dynamically evaluate technical depth, problem-solving, architectural decision-making, and live coding, complete with Staff-engineer level model answer blueprints.",
+    q: "Are Market Intelligence salaries and companies live data?",
+    a: "Yes. Every Market search queries live Tavily and Serper web results, verifies hiring employers and skill coverage directly against retrieved sources, and excludes placeholder metrics when source data is unavailable.",
   },
   {
-    q: "Can I practice for specific companies?",
-    a: "Yes. The interview engine supports company-specific interview profiles across top tech enterprises and high-growth startups, mapping questioning styles to real-world engineering standards.",
-  },
-  {
-    q: "What are the rate limits?",
-    a: "Free tier limits protect LLM costs: 1 resume audit / day, 1 roadmap / 3 days, 1 mock interview / 5 days, 2 market searches / day, and 2 LinkedIn reviews / day. Cooldown locks prevent rapid re-execution and reset on fixed schedules.",
-  },
-  {
-    q: "How is my data handled?",
-    a: "Your resume is processed in-memory for analysis and saved to your encrypted database for personalization (so the roadmap targets YOUR skill gaps and the interviewer asks about YOUR projects). Account data is secured via JWT authentication with bcrypt-hashed passwords.",
-  },
-  {
-    q: "What happens if an AI provider goes down?",
-    a: "The platform uses a multi-provider failover chain. If one provider is unavailable, requests automatically route to the next — ensuring high uptime and fast responses without any action needed from you.",
+    q: "Is my resume and career data kept private?",
+    a: "Yes. We do not sell, scrape, or share your resume text with external recruiters. Your parsed profile is stored only for your account to personalize your interview rounds, roadmaps, and LinkedIn strategy.",
   },
 ];
 
 export default function FAQ() {
-  const [openIdx, setOpenIdx] = useState<number | null>(null);
+  const [openIdx, setOpenIdx] = useState<number | null>(0);
+
+  const toggle = (idx: number) => {
+    setOpenIdx(openIdx === idx ? null : idx);
+  };
 
   return (
-    <section id="faq" className="py-28 px-6 relative overflow-hidden" style={{ background: "var(--bg-base)" }}>
-      <div className="max-w-3xl mx-auto relative z-10">
-        <div className="text-center mb-16">
-          <span className="text-xs font-bold uppercase tracking-[0.2em] mb-4 inline-block" style={{ color: "var(--accent-amber)" }}>
-            Common Questions
-          </span>
-          <h2 className="font-display text-4xl sm:text-5xl font-black mb-6 tracking-tight leading-none" style={{ color: "var(--fg-primary)" }}>
-            Frequently Asked <span className="gradient-text">Questions</span>
+    <section id="faq" className="py-20 sm:py-28 px-4 sm:px-6 bg-[#0B0F19]">
+      <div className="max-w-3xl mx-auto">
+        <div className="text-center mb-12">
+          <h2 className="font-display text-3xl sm:text-4xl font-bold text-slate-100 tracking-tight mb-3">
+            Frequently Asked Questions
           </h2>
+          <p className="text-sm text-slate-400">
+            Clear answers on limits, live data sourcing, and interview preparation workflows.
+          </p>
         </div>
 
         <div className="space-y-3">
-          {FAQS.map((faq, i) => (
-            <div
-              key={i}
-              className="overflow-hidden transition-all duration-300"
-              style={{
-                borderRadius: "var(--radius-xl)",
-                background: "var(--bg-card)",
-                border: openIdx === i ? "1px solid rgba(59,130,246,0.2)" : "1px solid var(--border-default)",
-              }}
-            >
-              <button
-                onClick={() => setOpenIdx(openIdx === i ? null : i)}
-                className="w-full flex items-center justify-between p-6 text-left cursor-pointer"
-              >
-                <span className="text-sm font-bold pr-4" style={{ color: "var(--fg-primary)" }}>{faq.q}</span>
-                <ChevronDown
-                  size={16}
-                  className="shrink-0 transition-transform duration-300"
-                  style={{
-                    color: "var(--fg-muted)",
-                    transform: openIdx === i ? "rotate(180deg)" : "rotate(0deg)"
-                  }}
-                />
-              </button>
+          {FAQS.map((faq, i) => {
+            const isOpen = openIdx === i;
+            return (
               <div
-                className="overflow-hidden transition-all duration-300"
-                style={{
-                  maxHeight: openIdx === i ? "200px" : "0",
-                  opacity: openIdx === i ? 1 : 0,
-                }}
+                key={faq.q}
+                className="rounded-xl bg-[#080C14] border border-slate-800 overflow-hidden"
               >
-                <p className="px-6 pb-6 text-sm leading-relaxed" style={{ color: "var(--fg-secondary)" }}>
-                  {faq.a}
-                </p>
+                <button
+                  type="button"
+                  onClick={() => toggle(i)}
+                  className="w-full py-4 px-5 sm:px-6 text-left flex items-center justify-between gap-4 text-sm font-semibold text-slate-200 hover:text-white transition-colors"
+                >
+                  <span>{faq.q}</span>
+                  <ChevronDown
+                    size={16}
+                    className={`text-slate-400 shrink-0 transition-transform duration-200 ${
+                      isOpen ? "rotate-180 text-blue-400" : ""
+                    }`}
+                  />
+                </button>
+                {isOpen && (
+                  <div className="px-5 sm:px-6 pb-5 text-xs sm:text-sm text-slate-400 leading-relaxed border-t border-slate-800/60 pt-3">
+                    {faq.a}
+                  </div>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </section>

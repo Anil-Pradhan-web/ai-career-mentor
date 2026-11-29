@@ -92,35 +92,41 @@ async def _update_rolling_memory(current_memory: str, last_candidate_msg: str, l
     )
     user_content = f"CURRENT MEMORY: {current_memory}\nINTERVIEWER: {last_interviewer_msg}\nCANDIDATE: {last_candidate_msg}"
     
-    providers_to_try = ["groq", "openrouter"]
+    from app.core.llm_config import parse_model_candidates
+    providers_to_try = ["groq", "google"]
     last_err = None
     
     for active_provider in providers_to_try:
-        try:
-            client = _get_openai_client(active_provider)
-            model_name = settings.OPENROUTER_MODEL if active_provider == "openrouter" else settings.GROQ_MODEL
-            start_time = time.time()
-            # Use async client directly — no event loop blocking
-            resp = await client.chat.completions.create(
-                model=model_name,
-                messages=[{"role": "system", "content": prompt}, {"role": "user", "content": user_content}],
-                response_format={"type": "json_object"},
-                temperature=0.3
-            )
-            latency = time.time() - start_time
-            
-            output_content = resp.choices[0].message.content or ""
-            input_tokens = (len(prompt) + len(user_content)) // 4
-            output_tokens = len(output_content) // 4
+        raw_spec = settings.GOOGLE_MODEL if active_provider in ("google", "gemini") else settings.GROQ_MODEL
+        for model_name in (parse_model_candidates(raw_spec) or [raw_spec]):
             try:
-                track_llm_call(active_provider, latency, input_tokens, output_tokens)
-            except Exception as e:
-                logger.warning(f"Failed to track rolling memory LLM call: {e}")
+                client = _get_openai_client(active_provider)
+                start_time = time.time()
+                # Use async client directly — no event loop blocking
+                resp = await client.chat.completions.create(
+                    model=model_name,
+                    messages=[{"role": "system", "content": prompt}, {"role": "user", "content": user_content}],
+                    response_format={"type": "json_object"},
+                    temperature=0.3
+                )
+                latency = time.time() - start_time
                 
-            return output_content or current_memory
-        except Exception as e:
-            logger.warning(f"Interview rolling memory update failed with provider {active_provider}: {e}")
-            last_err = e
+                output_content = resp.choices[0].message.content or ""
+                input_tokens = (len(prompt) + len(user_content)) // 4
+                output_tokens = len(output_content) // 4
+                try:
+                    track_llm_call(active_provider, latency, input_tokens, output_tokens)
+                except Exception as e:
+                    logger.warning(f"Failed to track rolling memory LLM call: {e}")
+                    
+                return output_content or current_memory
+            except Exception as e:
+                logger.warning(f"Interview rolling memory update failed with provider {active_provider} ({model_name}): {e}")
+                last_err = e
+                msg_lower = str(e).lower()
+                if any(tok in msg_lower for tok in ("404", "model_not_found", "unavailable for free", "429", "rate")):
+                    continue
+                break
             
     logger.error(f"All providers failed for interview rolling memory update. Last error: {last_err}")
     return current_memory

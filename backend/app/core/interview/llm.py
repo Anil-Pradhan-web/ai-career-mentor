@@ -8,19 +8,15 @@ from openai import AsyncOpenAI
 from app.core.config import settings
 from app.core.voice.voice_engine import generate_audio_base64
 from app.core.observability import track_llm_call
-from app.core.llm_config import LLMConfigManager
+from app.core.llm_config import LLMConfigManager, parse_model_candidates
 
 
 def _get_openai_client(provider: str = "groq"):
-    """Get an OpenAI-compatible client for OpenRouter or GROQ."""
-    if provider == "openrouter":
+    """Get an OpenAI-compatible client for Google Gemini or GROQ."""
+    if provider in ("google", "gemini"):
         return AsyncOpenAI(
-            api_key=settings.OPENROUTER_API_KEY,
-            base_url=settings.OPENROUTER_BASE_URL,
-            default_headers={
-                "HTTP-Referer": "https://ai-career-mentor.vercel.app",
-                "X-Title": "AI Career Mentor",
-            },
+            api_key=settings.GOOGLE_API_KEY,
+            base_url=settings.GOOGLE_BASE_URL,
         )
     return AsyncOpenAI(
         api_key=settings.GROQ_API_KEY,
@@ -65,6 +61,16 @@ def _select_fallback_chain(provider: str, config_fallback: list[str]) -> list[st
     return [p for p in chain if not _is_under_cooldown(p)] or chain
 
 
+def _models_for_provider(provider_name: str, agent_name: str = "interview") -> list[str]:
+    """Return ordered list of active model candidates for a provider."""
+    if provider_name in ("google", "gemini"):
+        return parse_model_candidates(settings.GOOGLE_MODEL)
+    agent_model = LLMConfigManager.get_model_for_agent(agent_name)
+    primary = parse_model_candidates(agent_model)
+    pool = parse_model_candidates(settings.GROQ_MODEL)
+    return primary + [m for m in pool if m not in primary]
+
+
 async def _safe_send_json_local(ws: WebSocket, payload: dict) -> bool:
     """Send JSON payload safely without throwing exceptions on closed sockets."""
     try:
@@ -102,30 +108,31 @@ async def _stream_llm_response(messages: list[dict], ws: WebSocket, system_promp
     start_time = 0.0
 
     for provider_name in fallback_chain:
-        try:
-            client = _get_openai_client(provider_name)
-            if provider_name == "openrouter":
-                model_name = settings.OPENROUTER_MODEL
-            else:
-                model_name = LLMConfigManager.get_model_for_agent("interview")
-            
-            full_msgs = [{"role": "system", "content": system_prompt}] + messages
-
-            start_time = time.time()
-            # Use async client — does NOT block the event loop
-            stream = await client.chat.completions.create(
-                model=model_name,
-                messages=full_msgs,
-                temperature=LLMConfigManager.get_temperature_for_agent("interview"),
-                max_tokens=800,
-                stream=True,
-            )
-            active_provider = provider_name
-            logger.info(f"Interview stream initiated with provider={active_provider}, model={model_name}")
+        client = _get_openai_client(provider_name)
+        full_msgs = [{"role": "system", "content": system_prompt}] + messages
+        for model_name in _models_for_provider(provider_name, "interview"):
+            try:
+                start_time = time.time()
+                # Use async client — does NOT block the event loop
+                stream = await client.chat.completions.create(
+                    model=model_name,
+                    messages=full_msgs,
+                    temperature=LLMConfigManager.get_temperature_for_agent("interview"),
+                    max_tokens=800,
+                    stream=True,
+                )
+                active_provider = provider_name
+                logger.info(f"Interview stream initiated with provider={active_provider}, model={model_name}")
+                break
+            except Exception as e:
+                logger.warning(f"Interview stream failed for provider {provider_name} ({model_name}): {e}")
+                last_err = e
+                msg_lower = str(e).lower()
+                if any(tok in msg_lower for tok in ("404", "model_not_found", "unavailable for free", "429", "rate")):
+                    continue
+                break
+        if stream is not None:
             break
-        except Exception as e:
-            logger.warning(f"Interview stream failed for provider {provider_name}: {e}")
-            last_err = e
 
     if stream is None:
         logger.error(f"All providers failed to stream LLM response. Last error: {last_err}")
@@ -288,52 +295,54 @@ async def _generate_json_non_stream(
     for provider_name in chain:
         if _is_under_cooldown(provider_name):
             continue
-        try:
-            client = _get_openai_client(provider_name)
-            if provider_name == "openrouter":
-                model_name = settings.OPENROUTER_MODEL
-            else:
-                model_name = agent_config["model"]
-
-            start_time = time.time()
-            resp = await client.chat.completions.create(
-                model=model_name,
-                messages=[{"role": "system", "content": system_prompt}] + messages,
-                response_format={"type": "json_object"},
-                temperature=config_fallback[0] and agent_config["temperature"] or 0.2,
-                max_tokens=max_tokens,
-            )
-            content = (resp.choices[0].message.content or "").strip()
-            latency = time.time() - start_time
-            input_chars = len(system_prompt) + sum(len(m.get("content", "")) for m in messages)
-            input_tokens = max(1, input_chars // 4)
-            output_tokens = max(1, len(content) // 4)
+        client = _get_openai_client(provider_name)
+        for model_name in _models_for_provider(provider_name, agent_name):
             try:
-                track_llm_call(provider_name, latency, input_tokens, output_tokens)
+                start_time = time.time()
+                resp = await client.chat.completions.create(
+                    model=model_name,
+                    messages=[{"role": "system", "content": system_prompt}] + messages,
+                    response_format={"type": "json_object"},
+                    temperature=config_fallback[0] and agent_config["temperature"] or 0.2,
+                    max_tokens=max_tokens,
+                )
+                content = (resp.choices[0].message.content or "").strip()
+                latency = time.time() - start_time
+                input_chars = len(system_prompt) + sum(len(m.get("content", "")) for m in messages)
+                input_tokens = max(1, input_chars // 4)
+                output_tokens = max(1, len(content) // 4)
+                try:
+                    track_llm_call(provider_name, latency, input_tokens, output_tokens)
+                except Exception as e:
+                    logger.warning(f"Failed to track generate_json call: {e}")
+
+                if not content:
+                    raise ValueError("JSON generator returned empty content")
+
+                import json
+                text = content.strip()
+                import re as _re2
+                m = _re2.search(r"```(?:json)?\s*(.*?)\s*```", text, _re2.DOTALL)
+                if m:
+                    text = m.group(1).strip()
+                start_t, end_t = text.find("{"), text.rfind("}")
+                if start_t != -1 and end_t > start_t:
+                    text = text[start_t : end_t + 1]
+                parsed = json.loads(text)
+                return parsed
             except Exception as e:
-                logger.warning(f"Failed to track generate_json call: {e}")
+                msg_lower = str(e).lower()
+                logger.warning(f"[interview] generate_json failed {provider_name} ({model_name}): {e}")
+                last_err = e
+                if any(tok in msg_lower for tok in ("404", "model_not_found", "unavailable for free", "429", "rate")):
+                    continue
+                break
 
-            if not content:
-                raise ValueError("JSON generator returned empty content")
-
-            import json
-            text = content.strip()
-            import re as _re2
-            m = _re2.search(r"```(?:json)?\s*(.*?)\s*```", text, _re2.DOTALL)
-            if m:
-                text = m.group(1).strip()
-            start_t, end_t = text.find("{"), text.rfind("}")
-            if start_t != -1 and end_t > start_t:
-                text = text[start_t : end_t + 1]
-            parsed = json.loads(text)
-            return parsed
-        except Exception as e:
-            msg_lower = str(e).lower()
+        if last_err:
+            msg_lower = str(last_err).lower()
             if "429" in msg_lower or "rate" in msg_lower:
-                wait = _extract_rate_limit_wait_secs(e) or 15.0
+                wait = _extract_rate_limit_wait_secs(last_err) or 15.0
                 _apply_provider_cooldown(provider_name, wait)
-            logger.warning(f"[interview] generate_json failed {provider_name}: {e}")
-            last_err = e
 
     if last_err:
         logger.error(f"[interview] All providers failed for JSON generator: {last_err}")
@@ -363,40 +372,42 @@ async def _generate_interview_text_non_stream(messages: list[dict], system_promp
     for provider_name in fallback_chain:
         if _is_under_cooldown(provider_name):
             continue
-        try:
-            client = _get_openai_client(provider_name)
-            if provider_name == "openrouter":
-                model_name = settings.OPENROUTER_MODEL
-            else:
-                model_name = interview_config["model"]
+        client = _get_openai_client(provider_name)
+        full_msgs = [{"role": "system", "content": system_prompt}] + messages
+        for model_name in _models_for_provider(provider_name, "interview"):
+            try:
+                resp = await client.chat.completions.create(
+                    model=model_name,
+                    messages=full_msgs,
+                    temperature=interview_config["temperature"],
+                    max_tokens=max_tokens,
+                )
+                content = (resp.choices[0].message.content or "").strip()
+                active_provider = provider_name
+                if content:
+                    latency = time.time() - start_time
+                    input_tokens = max(1, (len(system_prompt) + sum(len(m.get("content", "")) for m in messages)) // 4)
+                    output_tokens = max(1, len(content) // 4)
+                    try:
+                        track_llm_call(active_provider, latency, input_tokens, output_tokens)
+                    except Exception as e:
+                        logger.warning(f"Failed to track non-stream interview call: {e}")
+                    return content
 
-            full_msgs = [{"role": "system", "content": system_prompt}] + messages
-            resp = await client.chat.completions.create(
-                model=model_name,
-                messages=full_msgs,
-                temperature=interview_config["temperature"],
-                max_tokens=max_tokens,
-            )
-            content = (resp.choices[0].message.content or "").strip()
-            active_provider = provider_name
-            if content:
-                latency = time.time() - start_time
-                input_tokens = max(1, (len(system_prompt) + sum(len(m.get("content", "")) for m in messages)) // 4)
-                output_tokens = max(1, len(content) // 4)
-                try:
-                    track_llm_call(active_provider, latency, input_tokens, output_tokens)
-                except Exception as e:
-                    logger.warning(f"Failed to track non-stream interview call: {e}")
-                return content
+                last_err = ValueError("Empty regeneration content")
+            except Exception as e:
+                msg_lower = str(e).lower()
+                logger.warning(f"[interview] Non-stream interview failed for {provider_name} ({model_name}): {e}")
+                last_err = e
+                if any(tok in msg_lower for tok in ("404", "model_not_found", "unavailable for free", "429", "rate")):
+                    continue
+                break
 
-            last_err = ValueError("Empty regeneration content")
-        except Exception as e:
-            msg_lower = str(e).lower()
+        if last_err:
+            msg_lower = str(last_err).lower()
             if "429" in msg_lower or "rate" in msg_lower:
-                wait = _extract_rate_limit_wait_secs(e) or 15.0
+                wait = _extract_rate_limit_wait_secs(last_err) or 15.0
                 _apply_provider_cooldown(provider_name, wait)
-            logger.warning(f"[interview] Non-stream interview failed for {provider_name}: {e}")
-            last_err = e
 
     if last_err:
         raise last_err
@@ -424,13 +435,7 @@ async def _generate_feedback_non_stream(messages: list[dict], system_prompt: str
     feedback_content = ""
 
     for provider_name in fallback_chain:
-        # Determine candidate models for this provider
-        if provider_name == "openrouter":
-            models_to_try = [settings.OPENROUTER_MODEL]
-        elif provider_name == "groq":
-            models_to_try = [settings.GROQ_MODEL]
-        else:
-            models_to_try = [LLMConfigManager.get_model_for_agent("interview_feedback")]
+        models_to_try = _models_for_provider(provider_name, "interview_feedback")
 
         for model_name in models_to_try:
             try:
@@ -450,6 +455,10 @@ async def _generate_feedback_non_stream(messages: list[dict], system_prompt: str
             except Exception as e:
                 logger.warning(f"Feedback generation failed for provider {provider_name} ({model_name}): {e}")
                 last_err = e
+                msg_lower = str(e).lower()
+                if any(tok in msg_lower for tok in ("404", "model_not_found", "unavailable for free", "429", "rate")):
+                    continue
+                break
         
         if feedback_content:
             break
