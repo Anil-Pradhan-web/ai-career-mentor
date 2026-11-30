@@ -1,5 +1,4 @@
 export * from "./auth";
-export * from "./admin";
 export * from "./interview";
 export * from "./linkedin";
 export * from "./market";

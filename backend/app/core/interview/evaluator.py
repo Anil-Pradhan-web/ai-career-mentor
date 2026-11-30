@@ -1,25 +1,29 @@
 """
-Interview Evaluator — the private per-answer judge.
+Interview Evaluator — ultra-fast private per-answer judge.
 
 Runs AFTER the candidate answers but BEFORE the interviewer speaks, producing a
-structured `AnswerEvaluation`. This is the foundation of accurate scoring and
-real adaptive difficulty: the visible interviewer no longer has to evaluate,
-decide, AND question in a single call.
-
-Two tiers:
-  1. LLM judge (cheap, non-streaming, JSON) — provider fallback chain.
-  2. Deterministic rules fallback — never blocks the user when keys are missing
-     or the provider fails.
+compact `AnswerEvaluation` (score, verdict, weak/strong tags, next_action, and
+optional follow-up). Comprehensive gold-standard model answers are reserved for
+the final 360-degree scorecard so turn latency stays minimal.
 """
 from __future__ import annotations
 
+import asyncio
 from loguru import logger
 
 from app.core.config import settings
-from app.core.observability import track_llm_call
-from app.core.interview.llm import _get_openai_client, _is_under_cooldown, _apply_provider_cooldown
+from app.core.interview.llm import (
+    _apply_provider_cooldown,
+    _extra_body_for_model,
+    _extract_rate_limit_wait_secs,
+    _get_openai_client,
+    _is_rate_limit_error,
+    _is_retryable_model_error,
+    _is_under_cooldown,
+    _provider_has_key,
+)
 from app.core.interview.schemas import AnswerEvaluation
-from app.core.llm_config import LLMConfigManager
+from app.core.llm_config import LLMConfigManager, parse_model_candidates
 
 
 # Process-lifetime telemetry: how often the LLM judge is unavailable and the
@@ -27,26 +31,24 @@ from app.core.llm_config import LLMConfigManager
 RULE_FALLBACK_USED = {"count": 0}
 
 
-EVALUATOR_SYSTEM_PROMPT = """You are an expert interviewer EVALUATOR. Your job is to judge a candidate's answer to an interview question — you are NOT the interviewer and you do not ask questions.
+EVALUATOR_SYSTEM_PROMPT = """You are a fast interviewer EVALUATOR judging a candidate's single answer — do NOT role-play as the interviewer.
 
-Judge the answer for correctness, depth, structure, and communication against the expected level for the phase. Output ONLY a single valid JSON object with exactly these keys:
+Output ONLY a single compact JSON object with these exact keys:
 {
-  "score": <0-100>,
+  "score": <integer 0-100 on strict 100-point rubric>,
   "verdict": "weak" | "acceptable" | "strong",
-  "off_topic": <bool, true if the answer does not address the question>,
-  "hint_needed": <bool, true if the candidate is clearly stuck or gave a very shallow answer>,
+  "off_topic": <bool, true if the answer ignores or evades the question>,
+  "hint_needed": <bool, true if the candidate is stuck or very shallow>,
   "next_action": "hint" | "followup" | "advance",
-  "weak_areas": ["<max 3 short tags, e.g. 'time complexity'>"],
+  "weak_areas": ["<max 3 short tags>"],
   "strong_areas": ["<max 3 short tags>"],
-  "ideal_model_answer": "<A comprehensive 10/10 Staff-Engineer Gold-Standard Answer demonstrating technical precision, architectural trade-offs, and STAR structure>",
-  "company_principle_alignment": "<How well this answer reflects company values e.g. Operational Ownership, Scalability, Bias for Action>",
-  "follow_up_prompt": "<Targeted follow-up probing edge cases or scalability if score < 75, else empty string>"
+  "follow_up_prompt": "<1 concise question>"
 }
 Rules:
-- score 0-49 reject-level, 50-74 needs improvement, 75-89 strong, 90-100 exceptional (relative to the candidate's experience level).
-- next_action: "hint" if verdict is weak (give guidance and let them retry), "followup" if verdict is strong (probe deeper), otherwise "advance".
-- Empty arrays are allowed; never invent concepts the candidate did not mention.
-- ideal_model_answer MUST be concrete and educational so the candidate immediately sees how an elite staff engineer would phrase the answer.
+- Keep score strictly aligned with verdict on a 0-100 scale: 0-49 weak (reject-level), 50-74 acceptable (needs improvement), 75-89 strong, 90-100 strong (exceptional).
+- next_action: "hint" when verdict is "weak" or off_topic=true; "followup" when verdict is "strong" and a drill-down on their claim or edge case adds signal; else "advance".
+- follow_up_prompt: if verdict is "weak" or off_topic, write 1 supportive nudge/hint probing the missing core idea; if verdict is "strong", write 1 sharp follow-up question probing a specific claim, edge case, or trade-off they just mentioned; if "acceptable", return "".
+- Never invent concepts the candidate did not mention.
 """
 
 
@@ -58,22 +60,20 @@ def _build_evaluator_user_prompt(
     candidate_context: str = "",
 ) -> str:
     context_block = f"Candidate profile so far:\n{candidate_context}\n\n" if candidate_context else ""
+    safe_q = (question or "")[:1000]
+    safe_a = (answer or "")[:6000]
     return (
         f"{context_block}"
         f"Phase: {phase}\n"
         f"Experience level: {experience_level}\n\n"
-        f"QUESTION ASKED:\n{question}\n\n"
-        f"CANDIDATE ANSWER:\n{answer}\n\n"
-        "Evaluate this single answer and return the JSON object."
+        f"QUESTION ASKED:\n{safe_q}\n\n"
+        f"CANDIDATE ANSWER:\n{safe_a}\n\n"
+        "Evaluate this single answer and return ONLY the compact JSON object."
     )
 
 
 def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
-    """Deterministic heuristic evaluation used when the LLM judge is unavailable.
-
-    Detects empty answers, boilerplate stubs, and explicit evasion before applying
-    length-relative heuristics so weak answers reliably receive low scores and hints.
-    """
+    """Deterministic heuristic evaluation used when the LLM judge is unavailable."""
     text = (answer or "").strip()
     if not text:
         return AnswerEvaluation(
@@ -83,13 +83,10 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
             hint_needed=True,
             next_action="hint",
             weak_areas=["empty response"],
-            ideal_model_answer="An elite answer directly addresses the core engineering challenge, analyzes time/space complexity, and handles edge cases.",
-            company_principle_alignment="No response provided; missing active engagement.",
-            follow_up_prompt="What initial assumptions would you make about input scale and constraints?"
+            follow_up_prompt="What initial assumptions would you make about input scale and constraints?",
         )
 
     lower = text.lower()
-    # Strip unmodified boilerplate template code from word/content check
     non_stub_lines = [
         line.strip()
         for line in text.splitlines()
@@ -106,9 +103,7 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
             hint_needed=True,
             next_action="hint",
             weak_areas=["unanswered / skipped concept"],
-            ideal_model_answer="Even when uncertain, reason aloud from first principles about constraints, brute-force ideas, and trade-offs.",
-            company_principle_alignment="Needs structured first-principles reasoning instead of skipping.",
-            follow_up_prompt="Let's break it down simply: what core inputs and outputs are we dealing with here?"
+            follow_up_prompt="Let's break it down simply: what core inputs and outputs are we dealing with here?",
         )
 
     words = len(text.split())
@@ -122,9 +117,7 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
             hint_needed=True,
             next_action="hint",
             weak_areas=["very short answer"],
-            ideal_model_answer="A complete answer explains the core solution step-by-step with practical examples and discusses trade-offs.",
-            company_principle_alignment="Demonstrates initial awareness, but lacks execution depth.",
-            follow_up_prompt="Could you walk through a concrete example or trade-off for this approach?"
+            follow_up_prompt="Could you walk through a concrete example or trade-off for this approach?",
         )
     if words < 25 or ratio < 0.5:
         return AnswerEvaluation(
@@ -133,26 +126,19 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
             hint_needed=True,
             next_action="hint",
             weak_areas=["lacks depth / detail"],
-            ideal_model_answer="A strong answer structures the explanation clearly, references concrete mechanisms, and covers failure/edge cases.",
-            company_principle_alignment="Shows basic understanding; needs deeper analysis of edge cases and reliability.",
-            follow_up_prompt="How would your approach handle high concurrency or boundary edge cases?"
+            follow_up_prompt="How would your solution handle edge cases like empty, negative, or duplicate inputs?",
         )
     if words < 60:
         return AnswerEvaluation(
             score=72.0,
             verdict="acceptable",
             next_action="advance",
-            ideal_model_answer="A 10/10 answer articulates design trade-offs, complexity bounds, and production observability.",
-            company_principle_alignment="Solid technical reasoning aligned with engineering standards.",
-            follow_up_prompt=""
         )
     return AnswerEvaluation(
         score=84.0,
         verdict="strong",
         next_action="followup",
-        ideal_model_answer="An exceptional Staff-Engineer answer: addresses system constraints, failure modes, concurrency, and metrics-driven outcomes.",
-        company_principle_alignment="Strong technical ownership and clear communication aligned with senior hiring bars.",
-        follow_up_prompt="If traffic or data volume increases 100x, which bottleneck breaks first and how do you mitigate it?"
+        follow_up_prompt="Nice explanation — could you briefly walk through the time and space complexity or one possible trade-off?",
     )
 
 
@@ -164,11 +150,7 @@ async def evaluate_answer(
     candidate_context: str = "",
     provider: str = "groq",
 ) -> AnswerEvaluation:
-    """Evaluate one answer. Returns a valid `AnswerEvaluation` — never raises.
-
-    Prefers the LLM judge; falls back to deterministic heuristics on any
-    provider failure or malformed output.
-    """
+    """Evaluate one answer. Returns a valid `AnswerEvaluation` — never raises."""
     config = LLMConfigManager.get_agent_config("interview_evaluator")
     fallback_chain = config["fallback_chain"]
 
@@ -179,16 +161,13 @@ async def evaluate_answer(
     else:
         chain = fallback_chain
 
+    configured_chain = [p for p in chain if _provider_has_key(p)]
+    active_chain = [p for p in configured_chain if not _is_under_cooldown(p)] or configured_chain
+
     user_prompt = _build_evaluator_user_prompt(phase, question or "", answer or "", experience_level, candidate_context)
-
-    from app.core.llm_config import parse_model_candidates
-
-    import time
     last_err: Exception | None = None
 
-    for provider_name in chain:
-        if _is_under_cooldown(provider_name):
-            continue
+    for provider_name in active_chain:
         client = _get_openai_client(provider_name)
         if provider_name in ("google", "gemini"):
             models_to_try = parse_model_candidates(settings.GOOGLE_MODEL)
@@ -201,57 +180,48 @@ async def evaluate_answer(
 
         for model_name in models_to_try:
             try:
-                start = time.time()
-                resp = await client.chat.completions.create(
-                    model=model_name,
-                    messages=[
+                req_kwargs: dict = {
+                    "model": model_name,
+                    "messages": [
                         {"role": "system", "content": EVALUATOR_SYSTEM_PROMPT},
                         {"role": "user", "content": user_prompt},
                     ],
-                    response_format={"type": "json_object"},
-                    temperature=0.2,
-                    max_tokens=512,
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.2,
+                    "max_tokens": 900,
+                }
+                extra_body = _extra_body_for_model(provider_name, model_name)
+                if extra_body:
+                    req_kwargs["extra_body"] = extra_body
+                resp = await asyncio.wait_for(
+                    client.chat.completions.create(**req_kwargs),
+                    timeout=12.0,
                 )
                 content = (resp.choices[0].message.content or "").strip()
-                latency = time.time() - start
-                input_tokens = max(1, (len(EVALUATOR_SYSTEM_PROMPT) + len(user_prompt)) // 4)
-                output_tokens = max(1, len(content) // 4)
-                try:
-                    track_llm_call(provider_name, latency, input_tokens, output_tokens)
-                except Exception:
-                    pass
 
                 if not content:
                     raise ValueError("Evaluator returned empty content")
 
                 ev = AnswerEvaluation.from_raw(content)
                 logger.info(
-                    f"[interview] Evaluator → phase={phase} score={ev.score} "
+                    f"[interview] Evaluator -> phase={phase} score={ev.score} "
                     f"verdict={ev.verdict} action={ev.next_action} (provider={provider_name}, model={model_name})"
                 )
                 return ev
             except Exception as e:
                 logger.warning(f"[interview] Evaluator LLM failed for {provider_name} ({model_name}): {e}")
                 last_err = e
-                msg_lower = str(e).lower()
-                if "404" in msg_lower or "model_not_found" in msg_lower or "unavailable for free" in msg_lower:
-                    continue
-                if "429" in msg_lower or "rate" in msg_lower:
+                if _is_retryable_model_error(e):
                     continue
                 break
 
-        if last_err:
-            msg_lower = str(last_err).lower()
-            try:
-                if "429" in msg_lower or "rate" in msg_lower:
-                    _apply_provider_cooldown(provider_name)
-            except Exception:
-                pass
+        if last_err and _is_rate_limit_error(last_err):
+            _apply_provider_cooldown(provider_name, _extract_rate_limit_wait_secs(last_err) or 15.0)
 
     if last_err:
         logger.warning(f"[interview] Evaluator used rule-based fallback ({last_err.__class__.__name__})")
     RULE_FALLBACK_USED["count"] += 1
 
     ev = _rule_based_evaluation(question or "", answer or "")
-    logger.info(f"[interview] Evaluator (rule-based) → phase={phase} score={ev.score} verdict={ev.verdict}")
+    logger.info(f"[interview] Evaluator (rule-based) -> phase={phase} score={ev.score} verdict={ev.verdict}")
     return ev

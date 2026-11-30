@@ -15,6 +15,9 @@ from app.core.interview.feedback import FeedbackReport
 class InterviewHistoryItem(BaseModel):
     id: str
     target_role: str
+    company_name: Optional[str] = None
+    mode: Optional[str] = None
+    role_level: Optional[str] = None
     created_at: str
     score: Optional[float] = None
     status: Optional[str] = "completed"
@@ -27,10 +30,15 @@ class InterviewHistoryResponse(BaseModel):
 class InterviewDetailResponse(BaseModel):
     id: str
     target_role: str
+    role: Optional[str] = None
+    company_name: Optional[str] = None
+    mode: Optional[str] = None
+    role_level: Optional[str] = None
     score: Optional[float] = None
     status: Optional[str] = None
     created_at: str
     chat_history: List[Dict[str, Any]] = []
+    scorecard: Optional[Dict[str, Any]] = None
 
 
 class InterviewDeleteResponse(BaseModel):

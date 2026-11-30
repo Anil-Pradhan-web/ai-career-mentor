@@ -7,7 +7,6 @@ from app.deps import (
     get_settings,
     oauth2_scheme,
     get_current_user,
-    verify_admin_user,
 )
 
 __all__ = [
@@ -15,5 +14,4 @@ __all__ = [
     "get_settings",
     "oauth2_scheme",
     "get_current_user",
-    "verify_admin_user",
 ]

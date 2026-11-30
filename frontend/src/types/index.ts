@@ -144,8 +144,6 @@ export interface InterviewMessage {
     content: string;
     timestamp?: string;
     type?: string;
-    ideal_model_answer?: string;
-    company_principle_alignment?: string;
     follow_up_prompt?: string;
 }
 
@@ -153,8 +151,6 @@ export interface InterviewScoreCard {
     total_score: number;
     feedback: string;
     question_scores: Record<string, number>[];
-    ideal_model_answer?: string;
-    company_principle_alignment?: string;
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────

@@ -1,22 +1,30 @@
 """
-Regression tests for curated 100 famous companies, focused 2-mode interview prompts,
+Regression tests for curated 100 famous companies, 6-question fresher interview prompts,
 per-turn accuracy evaluation, candidate memory, and proportional/blended scoring.
 """
 
+import pytest
 from app.core.interview.constants import (
+    CODING_PROBLEM_ARCHETYPES,
     COMPANY_CULTURAL_PRINCIPLES,
     COMPANY_PROFILES,
     COMPANY_PROFILE_BY_NAME,
+    CORE_CS_QUESTION_TOPICS,
     INTERVIEW_MODES,
-    TOPIC_FOCUS_OPTIONS,
     get_role_category,
 )
 from app.core.interview.evaluator import _rule_based_evaluation
-from app.core.interview.feedback import combine_final_score, verdict_from_score
+from app.core.interview.feedback import build_structured_feedback_prompt, combine_final_score, verdict_from_score
 from app.core.interview.guardrails import strip_markdown
+from app.core.interview.llm import _extra_body_for_model, _is_rate_limit_error, _is_retryable_model_error
 from app.core.interview.memory import reset_profile, update_candidate_profile
-from app.core.interview.prompts import get_company_domain_context, get_interview_phase_spec
-from app.core.interview.schemas import AnswerEvaluation
+from app.core.interview.prompts import (
+    build_challenge_brief_prompt,
+    get_company_domain_context,
+    get_interview_phase_spec,
+    select_session_topics,
+)
+from app.core.interview.schemas import AnswerEvaluation, ProblemCard
 from app.core.interview.websocket_manager import _record_phase_evaluation
 
 
@@ -39,17 +47,11 @@ class TestCuratedCompaniesAndModes:
         assert "Google" in COMPANY_CULTURAL_PRINCIPLES
         assert "Amazon" in COMPANY_CULTURAL_PRINCIPLES
 
-    def test_only_two_modes_exist_without_quick_drill(self):
-        assert set(INTERVIEW_MODES.keys()) == {"full_mock", "topic_drill"}
+    def test_only_full_mock_mode_exists(self):
+        assert set(INTERVIEW_MODES.keys()) == {"full_mock"}
         assert "quick_drill" not in INTERVIEW_MODES
+        assert "topic_drill" not in INTERVIEW_MODES
         assert INTERVIEW_MODES["full_mock"]["default_questions"] == 6
-        assert INTERVIEW_MODES["topic_drill"]["default_questions"] == 5
-        assert {opt["id"] for opt in TOPIC_FOCUS_OPTIONS} == {
-            "dsa",
-            "system_design",
-            "behavioral",
-            "resume_deep_dive",
-        }
 
     def test_role_category_classification(self):
         assert get_role_category("Machine Learning Engineer") == "data_ai"
@@ -67,49 +69,108 @@ class TestPromptCalibration:
         assert razorpay["domain"] in ctx
         assert razorpay["interviewStyle"] in ctx
 
-    def test_topic_drill_not_overridden_by_behavioral_type(self):
-        spec = get_interview_phase_spec(
-            question_num=2,
-            total_questions=5,
-            mode="topic_drill",
-            topic_focus="dsa",
-            interview_type="behavioral",
-            role="Backend Developer",
-            company="Razorpay",
-            role_level="fresher",
-        )
-        assert "Step 2" in spec["phase_title"]
-        assert spec["requires_code"] is True
-        assert "Razorpay" in spec["company_context"]
+    def test_universal_6_question_fresher_flow(self):
+        # All roles share Q1 Intro -> Q2 Core CS -> Q3 LeetCode Coding -> Q4 Resume Project -> Q5 Domain Design -> Q6 Company Domain
+        for role_name in ("Backend Developer", "Machine Learning Engineer", "DevOps Engineer", "Product Manager"):
+            q1 = get_interview_phase_spec(question_num=1, total_questions=6, role=role_name, company="OpenAI")
+            q2 = get_interview_phase_spec(question_num=2, total_questions=6, role=role_name, company="OpenAI")
+            q3 = get_interview_phase_spec(question_num=3, total_questions=6, role=role_name, company="OpenAI")
+            q4 = get_interview_phase_spec(question_num=4, total_questions=6, role=role_name, company="OpenAI")
+            q5 = get_interview_phase_spec(question_num=5, total_questions=6, role=role_name, company="OpenAI")
+            q6 = get_interview_phase_spec(question_num=6, total_questions=6, role=role_name, company="OpenAI")
 
-    def test_full_mock_calibrates_by_role_and_seniority(self):
-        ml_fresher = get_interview_phase_spec(
-            question_num=4,
+            assert "Introduction" in q1["phase_title"] and q1["requires_code"] is False
+            assert "Core CS" in q2["phase_title"] and q2["requires_code"] is False
+            assert q3["requires_brief_card"] is True and q3["requires_code"] is True
+            assert "Resume Project" in q4["phase_title"] and q4["requires_code"] is False
+            assert "Domain" in q5["phase_title"] and q5["requires_code"] is False
+            assert "OpenAI" in q6["phase_title"] and q6["requires_code"] is False
+
+        # Only Q5 adapts lightweight domain design by role while keeping structure fresher-friendly
+        swe_q5 = get_interview_phase_spec(question_num=5, total_questions=6, role="Backend Developer", company="Stripe")
+        ml_q5 = get_interview_phase_spec(question_num=5, total_questions=6, role="Machine Learning Engineer", company="Stripe")
+        assert swe_q5["concept_guidance"] != ml_q5["concept_guidance"]
+
+    def test_q2_q3_diversity_banks_and_anti_repetition(self):
+        assert len(CORE_CS_QUESTION_TOPICS) >= 25
+        assert len({t["id"] for t in CORE_CS_QUESTION_TOPICS}) == len(CORE_CS_QUESTION_TOPICS)
+        assert len(CODING_PROBLEM_ARCHETYPES) >= 24
+        assert len({c["id"] for c in CODING_PROBLEM_ARCHETYPES}) == len(CODING_PROBLEM_ARCHETYPES)
+
+        # Excluding previously seen eligible topic/archetype IDs forces selection of remaining fresh items
+        eligible_cs = [t for t in CORE_CS_QUESTION_TOPICS if not t.get("prefer_categories")]
+        eligible_coding = [c for c in CODING_PROBLEM_ARCHETYPES if not c.get("prefer_categories")]
+        seen_ids = [t["id"] for t in eligible_cs[:-1]] + [c["id"] for c in eligible_coding[:-1]]
+        picked = select_session_topics(
+            role="Software Engineer",
+            recent_q2_questions=["What is the difference between a primary key and foreign key?"],
+            recent_q3_titles=["Find Unique Elements"],
+            recent_topic_ids=seen_ids,
+        )
+        assert picked["q2_topic"]["id"] == eligible_cs[-1]["id"]
+        assert picked["q3_archetype"]["id"] == eligible_coding[-1]["id"]
+
+        q2_spec = get_interview_phase_spec(
+            question_num=2,
             total_questions=6,
-            mode="full_mock",
-            topic_focus="",
-            interview_type="technical",
-            role="Machine Learning Engineer",
+            role="Software Engineer",
             company="OpenAI",
-            role_level="fresher",
+            q2_topic=picked["q2_topic"],
+            avoid_q2=picked["avoid_q2"],
         )
-        backend_senior = get_interview_phase_spec(
-            question_num=4,
+        assert picked["q2_topic"]["topic"] in q2_spec["concept_guidance"]
+        assert "DO NOT ask about or repeat" in q2_spec["concept_guidance"]
+
+        q3_spec = get_interview_phase_spec(
+            question_num=3,
             total_questions=6,
-            mode="full_mock",
-            topic_focus="",
-            interview_type="technical",
-            role="Backend Developer",
-            company="Stripe",
-            role_level="senior",
+            role="Software Engineer",
+            company="OpenAI",
+            q3_archetype=picked["q3_archetype"],
         )
-        assert "LLD" in ml_fresher["phase_title"]
-        assert ml_fresher["requires_code"] is False
-        assert "HLD" in backend_senior["phase_title"]
-        assert ml_fresher["phase_title"] != backend_senior["phase_title"]
+        brief_prompt = build_challenge_brief_prompt(
+            role="Software Engineer",
+            company="OpenAI",
+            requires_code=True,
+            phase_spec=q3_spec,
+            avoid_titles=["Find Unique Elements"],
+        )
+        assert picked["q3_archetype"]["pattern"] in brief_prompt
+        assert "Find Unique Elements" in brief_prompt
+
+    def test_feedback_prompt_uses_concise_schema(self):
+        prompt = build_structured_feedback_prompt("Software Engineer", "Stripe", total_questions=6)
+        assert "1-2 concise fresher-friendly sentences" in prompt
+        assert "Max 3 concise strengths" in prompt
 
 
 class TestEvaluationMemoryAndScoring:
+    def test_answer_evaluation_reconciles_score_verdict_and_error_helpers(self):
+        # Prevents raw 0-100 weak scores (e.g., 5 -> 5*20 = 100) from corrupting weak verdicts
+        weak_ev = AnswerEvaluation.from_raw({"score": 5, "verdict": "weak", "next_action": "hint"})
+        assert weak_ev.verdict == "weak"
+        assert weak_ev.score <= 49.0
+
+        strong_ev = AnswerEvaluation.from_raw({"score": 40, "verdict": "strong", "next_action": "followup", "follow_up_prompt": "How does sharding behave?"})
+        assert strong_ev.verdict == "strong"
+        assert strong_ev.score >= 75.0
+        assert strong_ev.next_action == "followup"
+
+        card = ProblemCard.from_raw({
+            "problem_title": "Design Rate Limiter",
+            "problem_statement": "Implement a token bucket limiter.",
+            "constraints": ["O(1) time per check"],
+            "starter_code": "class RateLimiter:\n    pass",
+            "starter_language": "python",
+        })
+        assert card is not None
+        assert card.title == "Design Rate Limiter"
+        assert card.starter_language == "python"
+
+        assert _extra_body_for_model("groq", "openai/gpt-oss-120b") == {"reasoning_effort": "low"}
+        assert _extra_body_for_model("google", "gemini-2.5-flash") is None
+        assert _is_rate_limit_error(ValueError("Failed to generate JSON")) is False
+        assert _is_retryable_model_error(ValueError("Error code: 400 - json_validate_failed: max completion tokens reached")) is True
     def test_rule_based_evaluation_penalizes_stub_skip_and_blank(self):
         for bad in ("", "   ", "def solution(): pass", "# Write your solution code here\ndef solution():\n    pass", "i dont know skip"):
             ev = _rule_based_evaluation("Implement an LRU cache", bad)
@@ -173,3 +234,429 @@ class TestEvaluationMemoryAndScoring:
         assert "*" not in cleaned
         assert "`" not in cleaned
         assert not cleaned.startswith("-")
+
+
+class _FakeDelta:
+    def __init__(self, content: str):
+        self.content = content
+
+
+class _FakeChoice:
+    def __init__(self, content: str, is_stream: bool = False):
+        if is_stream:
+            self.delta = _FakeDelta(content)
+        else:
+            self.message = _FakeDelta(content)
+
+
+class _FakeChunk:
+    def __init__(self, content: str, is_stream: bool = False):
+        self.choices = [_FakeChoice(content, is_stream=is_stream)]
+
+
+class _FakeAsyncStream:
+    def __init__(self, parts: list[str]):
+        self._parts = parts
+        self._idx = 0
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._idx >= len(self._parts):
+            raise StopAsyncIteration
+        part = self._parts[self._idx]
+        self._idx += 1
+        return _FakeChunk(part, is_stream=True)
+
+
+class _FakeCompletions:
+    def __init__(self, stream_parts_fn, json_response_fn):
+        self._stream_parts_fn = stream_parts_fn
+        self._json_response_fn = json_response_fn
+
+    async def create(self, **kwargs):
+        if kwargs.get("stream"):
+            return _FakeAsyncStream(self._stream_parts_fn(kwargs))
+        return _FakeChunk(self._json_response_fn(kwargs), is_stream=False)
+
+
+class _FakeChat:
+    def __init__(self, stream_parts_fn, json_response_fn):
+        self.completions = _FakeCompletions(stream_parts_fn, json_response_fn)
+
+
+class _FakeOpenAIClient:
+    def __init__(self, stream_parts_fn, json_response_fn):
+        self.chat = _FakeChat(stream_parts_fn, json_response_fn)
+
+
+class TestInterviewWebSocketIntegration:
+    def _setup_ws_env(self, monkeypatch, tts_calls=None, tts_delay=0.0, eval_response_fn=None):
+        import asyncio
+        import json as _json
+        from app.core import rate_limit
+
+        monkeypatch.setenv("TESTING", "true")
+        monkeypatch.setattr("app.core.config.settings.GROQ_API_KEY", "test-groq-key")
+        monkeypatch.setattr("app.core.config.settings.GOOGLE_API_KEY", "")
+        monkeypatch.setattr("app.core.rate_limit.redis_client", None)
+        rate_limit.reset_in_memory_fallbacks()
+
+        turn_counter = {"q": 0}
+
+        def stream_parts_fn(kwargs):
+            sys_msg = kwargs["messages"][0]["content"]
+            if "FINAL WRAP-UP" in sys_msg:
+                return ["Thank you for your time today. ", "Assembling your scorecard now."]
+            if "clarifying constraints" in sys_msg.lower():
+                return ["Good direction — ", "per-user window keys fit cleanly. Go ahead and code it up."]
+            turn_counter["q"] += 1
+            return [
+                f"Welcome! Question {turn_counter['q']}: ",
+                "Explain how you would design this reliable distributed service?",
+            ]
+
+        def json_response_fn(kwargs):
+            sys_msg = kwargs["messages"][0]["content"]
+            if "Senior Hiring Committee" in sys_msg:
+                return _json.dumps({
+                    "overall_score": 82.0,
+                    "hiring_verdict": "Hire",
+                    "executive_summary": "Solid distributed systems reasoning across completed rounds.",
+                    "category_scores": {
+                        "technical_depth": 84.0,
+                        "problem_solving": 80.0,
+                        "communication": 85.0,
+                        "culture_fit": 80.0,
+                    },
+                    "strengths": ["Clear trade-off breakdown"],
+                    "improvements": ["Add concrete latency SLAs"],
+                    "advice": ["Practice capacity estimation drills"],
+                    "question_reviews": [
+                        {
+                            "question_number": 1,
+                            "question": "Distributed service design",
+                            "score": 82.0,
+                            "candidate_takeaway": "Good clarity on core components.",
+                            "gold_standard_answer": "Include idempotency keys, partitioning, and health probes.",
+                        }
+                    ],
+                })
+            if '"spoken_intro"' in sys_msg and '"problem_title"' in sys_msg:
+                return _json.dumps({
+                    "spoken_intro": "Let's solve a practical rate-limiting problem next.",
+                    "problem_title": "Design Token Bucket Limiter",
+                    "problem_statement": "Implement an in-memory per-user token bucket rate limiter.",
+                    "example": "allow('u1', ts=1.0) -> True",
+                    "constraints": ["O(1) time per check", "Thread-safe refill logic"],
+                    "starter_code": "class TokenBucket:\n    def allow(self, user_id: str) -> bool:\n        pass",
+                    "starter_language": "python",
+                })
+            if eval_response_fn is not None:
+                return _json.dumps(eval_response_fn(kwargs))
+            return _json.dumps({
+                "score": 80,
+                "verdict": "strong",
+                "off_topic": False,
+                "hint_needed": False,
+                "next_action": "advance",
+                "weak_areas": [],
+                "strong_areas": ["system clarity"],
+                "follow_up_prompt": "",
+            })
+
+        fake_client = _FakeOpenAIClient(stream_parts_fn, json_response_fn)
+        monkeypatch.setattr("app.core.interview.llm._get_openai_client", lambda provider="groq": fake_client)
+        monkeypatch.setattr("app.core.interview.evaluator._get_openai_client", lambda provider="groq": fake_client)
+
+        async def fake_tts(text, voice="en-US-AndrewNeural"):
+            if tts_calls is not None:
+                tts_calls.append(text)
+            if tts_delay:
+                await asyncio.sleep(tts_delay)
+            return {"audio": "ZmFrZS1tcDMtYXVkaW8=", "voice": voice, "format": "mp3"}
+
+        monkeypatch.setattr("app.core.voice.voice_engine.generate_audio_base64", fake_tts)
+
+    def _register_user(self, client):
+        import uuid
+        email = f"ws-user-{uuid.uuid4().hex[:8]}@example.com"
+        res = client.post("/auth/register", json={
+            "name": "WS Candidate",
+            "email": email,
+            "password": "Password123!",
+        })
+        assert res.status_code == 200
+        data = res.json()
+        return data["access_token"], data["refresh_token"]
+
+    def test_ws_rejects_missing_and_refresh_tokens(self, monkeypatch):
+        import uuid
+        from fastapi.testclient import TestClient
+        from app.main import app
+
+        self._setup_ws_env(monkeypatch)
+        client = TestClient(app)
+        _, refresh_token = self._register_user(client)
+
+        from starlette.websockets import WebSocketDisconnect
+
+        with pytest.raises((WebSocketDisconnect, Exception)):
+            with client.websocket_connect(f"/interview/ws/{uuid.uuid4()}") as ws:
+                ws.send_json({"type": "not_auth"})
+                frame = ws.receive_json()
+                assert frame["type"] == "error"
+                ws.receive_json()
+
+        with pytest.raises((WebSocketDisconnect, Exception)):
+            with client.websocket_connect(
+                f"/interview/ws/{uuid.uuid4()}",
+                subprotocols=["access_token", refresh_token],
+            ) as ws:
+                frame = ws.receive_json()
+                assert frame["type"] == "error"
+                ws.receive_json()
+
+    def test_ws_ignores_post_auth_tts_pref_and_enforces_non_blocking_tts(self, monkeypatch):
+        import uuid
+        import time
+        from fastapi.testclient import TestClient
+        from app.main import app
+
+        tts_calls: list[str] = []
+        self._setup_ws_env(monkeypatch, tts_calls=tts_calls, tts_delay=0.25)
+        client = TestClient(app)
+        access_token, _ = self._register_user(client)
+        headers = {"Authorization": f"Bearer {access_token}"}
+        sid = str(uuid.uuid4())
+
+        t0 = time.monotonic()
+        with client.websocket_connect(
+            f"/interview/ws/{sid}?company=Stripe&role=Backend%20Developer&tts_enabled=true",
+            subprotocols=["access_token", access_token],
+        ) as ws:
+            conn = ws.receive_json()
+            assert conn["role"] == "system"
+
+            frames = []
+            while True:
+                msg = ws.receive_json()
+                frames.append(msg)
+                if msg.get("role") == "interviewer" and msg.get("type") == "question":
+                    break
+            elapsed = time.monotonic() - t0
+            assert elapsed < 0.2, "Question delivery must not block on Edge-TTS synthesis"
+
+            # Control frames sent after open must never trigger Q2 or enter DB
+            ws.send_json({"type": "auth", "token": access_token})
+            ws.send_json({"type": "tts_preference", "enabled": False})
+            ws.send_text("__ping__")
+            pong = ws.receive_text()
+            assert pong == "__pong__"
+
+        details = client.get(f"/interview/{sid}", headers=headers).json()
+        assert details["company_name"] == "Stripe"
+        assert len(details["chat_history"]) == 1
+        assert all(access_token not in str(m) for m in details["chat_history"])
+
+    def test_ws_minimum_engagement_quota_and_session_resume(self, monkeypatch):
+        import uuid
+        from fastapi.testclient import TestClient
+        from app.core import rate_limit
+        from app.main import app
+
+        tts_calls: list[str] = []
+        self._setup_ws_env(monkeypatch, tts_calls=tts_calls)
+        monkeypatch.setattr("app.core.config.settings.DEBUG", False)
+        monkeypatch.setitem(rate_limit.DAILY_LIMITS, "interview", 1)
+        monkeypatch.setitem(rate_limit.GAP_BLOCK_DAYS, "interview", 5)
+
+        client = TestClient(app)
+        access_token, _ = self._register_user(client)
+        headers = {"Authorization": f"Bearer {access_token}"}
+        sid = str(uuid.uuid4())
+
+        # 1. Start session with tts_enabled=false and disconnect BEFORE answering Q1 -> no quota charge
+        with client.websocket_connect(
+            f"/interview/ws/{sid}?company=Google&role=Backend%20Developer&role_level=mid&tts_enabled=false",
+            subprotocols=["access_token", access_token],
+        ) as ws:
+            _ = ws.receive_json()  # connected
+            while True:
+                msg = ws.receive_json()
+                if msg.get("type") == "question":
+                    assert msg["question_number"] == 1
+                    break
+
+        stats_before = client.get("/user/stats", headers=headers).json()
+        assert stats_before["usageToday"]["interview"] == 0
+        assert "interview" not in stats_before["gapBlocks"]
+        assert tts_calls == []
+
+        # 2. Reconnect to same session -> resumes cleanly via session_resume, then submit answer #1
+        with client.websocket_connect(
+            f"/interview/ws/{sid}?company=Google&role=Backend%20Developer&role_level=mid&tts_enabled=false",
+            subprotocols=["access_token", access_token],
+        ) as ws:
+            _ = ws.receive_json()  # connected
+            resume = ws.receive_json()
+            assert resume["type"] == "session_resume"
+            assert resume["question_number"] == 1
+            assert len(resume["messages"]) == 1
+
+            ws.send_text("I partition state by tenant key, add idempotent writes, and monitor p99 latency.")
+            while True:
+                msg = ws.receive_json()
+                if msg.get("role") == "interviewer" and msg.get("type") == "question":
+                    assert msg["question_number"] == 2
+                    break
+
+        # Turn-1 bounce does not lock the candidate out yet (minimum engagement threshold is >=2 turns)
+        stats_after_1 = client.get("/user/stats", headers=headers).json()
+        assert stats_after_1["usageToday"]["interview"] == 0
+        assert "interview" not in stats_after_1["gapBlocks"]
+
+        # 3. Third reconnect resumes at Q2 cleanly, answers Q2 (>=2 turns charges quota), and concludes with scorecard
+        with client.websocket_connect(
+            f"/interview/ws/{sid}?tts_enabled=false",
+            subprotocols=["access_token", access_token],
+        ) as ws:
+            _ = ws.receive_json()
+            resume2 = ws.receive_json()
+            assert resume2["type"] == "session_resume"
+            assert resume2["question_number"] == 2
+            assert len(resume2["messages"]) == 3  # Q1 + A1 + Q2 (no session_meta)
+
+            ws.send_text("B-Tree indexes keep sorted keys for O(log n) lookups while adding write amplification.")
+            while True:
+                msg = ws.receive_json()
+                if msg.get("role") == "interviewer" and msg.get("type") == "question":
+                    assert msg["question_number"] == 3
+                    assert msg["requires_code"] is True
+                    assert msg["problem_card"]["title"] == "Design Token Bucket Limiter"
+                    break
+
+            ws.send_json({"action": "conclude_early"})
+            got_feedback = False
+            while True:
+                msg = ws.receive_json()
+                if msg.get("type") == "feedback":
+                    got_feedback = True
+                    assert msg["scorecard"]["overall_score"] > 0
+                if msg.get("role") == "system" and msg.get("content") == "Interview Completed.":
+                    break
+            assert got_feedback is True
+
+        stats_after = client.get("/user/stats", headers=headers).json()
+        assert stats_after["usageToday"]["interview"] == 1
+        assert stats_after["gapBlocks"].get("interview", 0) > 4 * 86400
+
+        final_details = client.get(f"/interview/{sid}", headers=headers).json()
+        assert final_details["status"] == "completed"
+        assert final_details["company_name"] == "Google"
+        assert final_details["role_level"] == "fresher"
+        assert final_details["scorecard"] is not None
+
+    def test_ws_strong_followup_problem_card_and_coding_clarification(self, monkeypatch):
+        import uuid
+        from fastapi.testclient import TestClient
+        from app.main import app
+
+        tts_calls: list[str] = []
+        eval_calls = {"n": 0}
+
+        def custom_eval(_kwargs):
+            eval_calls["n"] += 1
+            if eval_calls["n"] == 1:
+                return {
+                    "score": 88,
+                    "verdict": "strong",
+                    "off_topic": False,
+                    "hint_needed": False,
+                    "next_action": "followup",
+                    "weak_areas": [],
+                    "strong_areas": ["mutex granularity"],
+                    "follow_up_prompt": "How does lock contention behave under heavy concurrent reads?",
+                }
+            return {
+                "score": 85,
+                "verdict": "strong",
+                "off_topic": False,
+                "hint_needed": False,
+                "next_action": "advance",
+                "weak_areas": [],
+                "strong_areas": ["rwlock optimization"],
+                "follow_up_prompt": "",
+            }
+
+        self._setup_ws_env(monkeypatch, tts_calls=tts_calls, eval_response_fn=custom_eval)
+        client = TestClient(app)
+        access_token, _ = self._register_user(client)
+        sid = str(uuid.uuid4())
+
+        with client.websocket_connect(
+            f"/interview/ws/{sid}?company=Stripe&role=Backend%20Developer&tts_enabled=true",
+            subprotocols=["access_token", access_token],
+        ) as ws:
+            _ = ws.receive_json()  # connected
+            while True:
+                msg = ws.receive_json()
+                if msg.get("role") == "interviewer" and msg.get("type") == "question":
+                    assert msg["question_number"] == 1
+                    break
+
+            # Strong answer on Q1 -> stays on Q1 with contextual drill-down follow-up
+            ws.send_text("I shard locks across 16 buckets so contention drops under parallel request load.")
+            while True:
+                msg = ws.receive_json()
+                if msg.get("role") == "interviewer" and msg.get("type") == "question":
+                    assert msg["question_number"] == 1
+                    assert msg.get("is_follow_up") is True
+                    break
+
+            # Answer follow-up -> advances to Q2 Core CS
+            ws.send_text("Read-write locks let shared readers run concurrently while writer acquisitions stay bounded.")
+            while True:
+                msg = ws.receive_json()
+                if msg.get("role") == "interviewer" and msg.get("type") == "question":
+                    assert msg["question_number"] == 2
+                    break
+
+            # Answer Q2 -> advances to Q3 LeetCode Coding Challenge with ProblemCard & crisp spoken_intro
+            tts_calls.clear()
+            ws.send_text("B-Tree indexes keep sorted keys on disk pages so range scans avoid full table sequential reads.")
+            while True:
+                msg = ws.receive_json()
+                if msg.get("role") == "interviewer" and msg.get("type") == "question":
+                    assert msg["question_number"] == 3
+                    assert msg["requires_code"] is True
+                    assert msg["problem_card"]["title"] == "Design Token Bucket Limiter"
+                    assert "class TokenBucket" in msg["problem_card"]["starter_code"]
+                    break
+
+            # Coding turn text clarification -> stays on Q3 cleanly without burning evaluation
+            ws.send_text("Should rate limits apply per user key with a sliding token window?")
+            while True:
+                msg = ws.receive_json()
+                if msg.get("role") == "interviewer" and msg.get("type") == "question":
+                    assert msg["question_number"] == 3
+                    assert msg.get("is_follow_up") is True
+                    assert msg.get("is_clarification") is True
+                    assert msg["requires_code"] is True
+                    break
+
+        # TTS spoke short conversational intro rather than raw starter code stub
+        assert all("class TokenBucket" not in t for t in tts_calls)
+
+        # Reconnect preserves active ProblemCard on session_resume
+        with client.websocket_connect(
+            f"/interview/ws/{sid}?tts_enabled=false",
+            subprotocols=["access_token", access_token],
+        ) as ws:
+            _ = ws.receive_json()
+            resume = ws.receive_json()
+            assert resume["type"] == "session_resume"
+            assert resume["question_number"] == 3
+            assert resume["requires_code"] is True
+            assert resume["problem_card"]["title"] == "Design Token Bucket Limiter"

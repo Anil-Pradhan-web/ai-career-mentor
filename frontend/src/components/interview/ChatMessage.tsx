@@ -1,20 +1,30 @@
-import React, { useState } from "react";
-import { Bot, User, Sparkles, ChevronDown, ChevronUp, Target, HelpCircle, Layers } from "lucide-react";
+import React from "react";
+import { Bot, User, Code2 } from "lucide-react";
+
+interface ProblemCardData {
+    title?: string;
+    statement?: string;
+    example?: string;
+    constraints?: string[];
+    starter_code?: string;
+    starter_language?: string;
+}
 
 interface Props {
     msg: {
         role: string;
         content: string;
         type?: string;
-        ideal_model_answer?: string;
-        company_principle_alignment?: string;
-        follow_up_prompt?: string;
-        phase_title?: string;
+        is_follow_up?: boolean;
+        is_clarification?: boolean;
+        requires_code?: boolean;
+        problem_card?: ProblemCardData | null;
         question_number?: number;
         total_questions?: number;
     };
     codingMode: boolean;
     isSpeaking?: boolean;
+    onOpenCodeEditor?: () => void;
 }
 
 function renderMessageContent(content: string, isCandidate = false): React.ReactNode {
@@ -71,114 +81,121 @@ function renderMessageContent(content: string, isCandidate = false): React.React
     return <>{parts}</>;
 }
 
-export const ChatMessage = React.memo(({ msg, codingMode, isSpeaking }: Props) => {
-    const [showModelAnswer, setShowModelAnswer] = useState(false);
-
-    if (msg.role === "system" || !msg.content.trim()) return null;
+export const ChatMessage = React.memo(({ msg, codingMode, isSpeaking, onOpenCodeEditor }: Props) => {
+    if (msg.role === "system" || msg.type === "session_meta" || !msg.content?.trim()) return null;
 
     const isInterviewer = msg.role === "interviewer" || msg.role === "interviewer_stream";
     const isCandidate = msg.role === "candidate";
 
+    const roundLabel = isInterviewer
+        ? msg.type === "concluding"
+            ? "Closing"
+            : msg.is_clarification
+                ? "Clarification"
+                : msg.is_follow_up
+                    ? "Follow-up"
+                    : msg.question_number
+                        ? `Question ${msg.question_number}${msg.total_questions ? ` of ${msg.total_questions}` : ""}`
+                        : null
+        : null;
+
+    const problemCard = msg.problem_card;
+    const hasProblemCard = Boolean(isInterviewer && problemCard && (problemCard.title || problemCard.statement));
+
     return (
         <div
-            className="animate-fade-in"
+            className="animate-fade-in flex gap-3.5 mb-5"
             style={{
-                display: "flex",
-                gap: "12px",
-                marginBottom: "20px",
-                maxWidth: isCandidate ? "80%" : "88%",
+                maxWidth: isCandidate ? "82%" : "96%",
                 alignSelf: isCandidate ? "flex-end" : "flex-start",
+                marginLeft: isCandidate ? "auto" : undefined,
                 flexDirection: isCandidate ? "row-reverse" : "row",
             }}
         >
-            <div style={{ flexShrink: 0, marginTop: "2px" }}>
+            <div className="shrink-0 mt-0.5">
                 {isInterviewer ? (
                     <div
-                        className={isSpeaking ? "speaking-pulse" : ""}
-                        style={{
-                            width: "32px", height: "32px",
-                            background: "var(--brand-gradient)",
-                            borderRadius: "var(--radius-md)",
-                            display: "flex", alignItems: "center", justifyContent: "center",
-                            color: "white",
-                            boxShadow: isSpeaking ? "0 0 12px rgba(59, 130, 246, 0.3)" : "none"
-                        }}
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center text-white bg-gradient-to-br from-blue-600 to-indigo-600 ${
+                            isSpeaking ? "ring-2 ring-blue-400/60 shadow-lg shadow-blue-500/30" : ""
+                        }`}
                     >
-                        <Bot size={16} />
+                        <Bot size={17} />
                     </div>
                 ) : (
-                    <div style={{
-                        width: "32px", height: "32px",
-                        background: "var(--bg-muted)",
-                        borderRadius: "var(--radius-md)",
-                        display: "flex", alignItems: "center", justifyContent: "center",
-                        color: "var(--fg-muted)"
-                    }}>
-                        <User size={16} />
+                    <div className="w-8 h-8 rounded-lg bg-slate-800 border border-white/10 flex items-center justify-center text-slate-300">
+                        <User size={15} />
                     </div>
                 )}
             </div>
-            <div
-                style={{
-                    flex: 1, minWidth: 0,
-                    padding: "14px 16px",
-                    background: isCandidate ? "var(--brand)" : "var(--bg-surface)",
-                    borderRadius: isCandidate ? "var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-lg)" : "var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius-sm)",
-                    border: isCandidate ? "none" : "1px solid var(--border-subtle)",
-                    maxHeight: isCandidate ? "380px" : undefined,
-                    overflowY: isCandidate ? "auto" : undefined,
-                }}
-            >
-                {/* Phase & Competency Alignment Badges */}
-                {isInterviewer && (msg.phase_title || msg.company_principle_alignment) && (
-                    <div className="mb-2.5 flex flex-wrap items-center gap-2">
-                        {msg.phase_title && (
-                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-purple-300 bg-purple-950/60 border border-purple-800/60 px-2 py-0.5 rounded shadow-sm">
-                                <Layers size={12} className="text-purple-400 shrink-0" />
-                                <span>{msg.phase_title}</span>
-                            </div>
-                        )}
-                        {msg.company_principle_alignment && (
-                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-blue-300 bg-blue-950/50 border border-blue-800/50 px-2 py-0.5 rounded">
-                                <Target size={12} className="text-blue-400 shrink-0" />
-                                <span>Competency: {msg.company_principle_alignment}</span>
-                            </div>
-                        )}
-                    </div>
-                )}
 
-                <div style={{
-                    color: isCandidate ? "#ffffff" : "var(--fg-primary)",
-                    fontSize: "0.875rem", lineHeight: "1.65", wordBreak: "break-word"
-                }}>
+            <div
+                className={`flex-1 min-w-0 rounded-2xl ${
+                    isCandidate
+                        ? "px-4 py-3 bg-blue-600/90 text-white rounded-br-sm shadow-md shadow-blue-950/30 max-h-[340px] overflow-y-auto"
+                        : "px-5 py-4 bg-[#131D31] border border-white/[0.09] text-slate-100 rounded-bl-sm shadow-lg shadow-black/20"
+                }`}
+            >
+                <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className={`text-xs font-semibold ${isCandidate ? "text-blue-100/90" : "text-blue-300"}`}>
+                        {isCandidate ? "You" : "AI Interviewer"}
+                    </span>
+                    {roundLabel && (
+                        <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-md bg-white/[0.06] text-slate-300 border border-white/[0.06]">
+                            {roundLabel}
+                        </span>
+                    )}
+                </div>
+
+                <div className={`break-words ${isCandidate ? "text-sm leading-relaxed text-white" : "text-[15px] leading-[1.7] text-slate-100"}`}>
                     {renderMessageContent(msg.content, isCandidate)}
                 </div>
 
-                {/* Follow up prompt pill if provided */}
-                {isInterviewer && msg.follow_up_prompt && (
-                    <div className="mt-3 pt-2.5 border-t border-border-subtle flex items-start gap-2 text-xs text-text-muted">
-                        <HelpCircle size={14} className="text-amber-400 shrink-0 mt-0.5" />
-                        <span><strong className="text-text-secondary">Next Drill:</strong> {msg.follow_up_prompt}</span>
+                {hasProblemCard && problemCard && (
+                    <div className="mt-3.5 p-4 rounded-xl bg-[#090D16] border border-cyan-500/25 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-cyan-300">
+                                {problemCard.title || "Challenge Brief"}
+                            </span>
+                            <span className="text-[10px] font-medium uppercase tracking-wide px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
+                                {msg.requires_code ? "Coding Brief" : "Scenario Brief"}
+                            </span>
+                        </div>
+
+                        {problemCard.statement && (
+                            <p className="text-[13.5px] sm:text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">
+                                {problemCard.statement}
+                            </p>
+                        )}
+
+                        {problemCard.example && (
+                            <div className="px-3.5 py-2.5 rounded-lg bg-[#0F172A] border border-white/[0.07] text-[13px] font-mono text-slate-300 whitespace-pre-wrap">
+                                {problemCard.example}
+                            </div>
+                        )}
+
+                        {Array.isArray(problemCard.constraints) && problemCard.constraints.length > 0 && (
+                            <ul className="space-y-1 text-xs text-slate-400 list-disc pl-4">
+                                {problemCard.constraints.map((c, i) => (
+                                    <li key={i}>{c}</li>
+                                ))}
+                            </ul>
+                        )}
                     </div>
                 )}
 
-                {/* Staff-Level Model Answer Breakdown */}
-                {isInterviewer && msg.ideal_model_answer && (
-                    <div className="mt-3 pt-2.5 border-t border-border-subtle">
+                {isInterviewer && msg.requires_code && !codingMode && onOpenCodeEditor && (
+                    <div className="mt-3 pt-2.5 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs text-cyan-300/90">
+                            Write in any language · Python, Java, or C++ recommended.
+                        </span>
                         <button
-                            onClick={() => setShowModelAnswer(!showModelAnswer)}
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors"
+                            type="button"
+                            onClick={onOpenCodeEditor}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-cyan-200 text-xs font-semibold transition-colors cursor-pointer"
                         >
-                            <Sparkles size={13} />
-                            <span>{showModelAnswer ? "Hide Staff-Level Blueprint" : "View Staff-Level Blueprint"}</span>
-                            {showModelAnswer ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                            <Code2 size={13} />
+                            <span>Open Code Editor</span>
                         </button>
-
-                        {showModelAnswer && (
-                            <div className="mt-2.5 p-3 rounded-lg bg-emerald-950/20 border border-emerald-900/40 text-xs text-emerald-200/90 leading-relaxed font-sans whitespace-pre-wrap animate-fade-in">
-                                {msg.ideal_model_answer}
-                            </div>
-                        )}
                     </div>
                 )}
             </div>

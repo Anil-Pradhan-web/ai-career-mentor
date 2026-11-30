@@ -16,7 +16,6 @@ from app.core.security import (
     SECRET_KEY,
     ALGORITHM,
 )
-from app.core.observability import track_user_registration, set_sentry_user
 from app.modules.auth.models import User
 from app.modules.auth.schemas import UserRegister, UserLogin
 
@@ -49,8 +48,6 @@ def register_user(user_in: UserRegister, db: Session) -> Dict[str, Any]:
     db.commit()
     db.refresh(new_user)
 
-    track_user_registration()
-    set_sentry_user(new_user.id, new_user.email)
     return create_token_pair(new_user)
 
 
@@ -70,7 +67,6 @@ def authenticate_user(user_in: UserLogin, db: Session) -> Dict[str, Any]:
             detail="Invalid credentials",
         )
 
-    set_sentry_user(db_user.id, db_user.email)
     return create_token_pair(db_user)
 
 
@@ -106,9 +102,7 @@ def authenticate_google(credential: str, db: Session) -> Dict[str, Any]:
             db.add(db_user)
             db.commit()
             db.refresh(db_user)
-            track_user_registration()
 
-        set_sentry_user(db_user.id, db_user.email)
         return create_token_pair(db_user)
 
     except Exception as e:

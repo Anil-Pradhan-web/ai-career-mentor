@@ -83,6 +83,19 @@ def _coerce_score(value: Any) -> float:
     return 75.0
 
 
+def _reconcile_score_and_verdict(score: float, verdict: str, has_explicit_score: bool) -> float:
+    """Guarantee numeric score matches qualitative verdict bounds (prevents e.g. score=100 + verdict=weak)."""
+    if not has_explicit_score:
+        return {"weak": 42.0, "acceptable": 65.0, "strong": 84.0}.get(verdict, 65.0)
+    if verdict == "weak":
+        return min(score, 49.0)
+    if verdict == "acceptable":
+        return max(50.0, min(score, 74.0))
+    if verdict == "strong":
+        return max(75.0, score)
+    return score
+
+
 def _coerce_verdict(value: Any) -> str:
     """Map any model wording back to one of strong/acceptable/weak."""
     if isinstance(value, str):
@@ -187,8 +200,6 @@ class AnswerEvaluation(BaseModel):
     next_action: str = "advance"  # hint | followup | advance
     weak_areas: list[str] = Field(default_factory=list)
     strong_areas: list[str] = Field(default_factory=list)
-    ideal_model_answer: Optional[str] = ""
-    company_principle_alignment: Optional[str] = ""
     follow_up_prompt: Optional[str] = ""
 
     @classmethod
@@ -202,12 +213,22 @@ class AnswerEvaluation(BaseModel):
         if not isinstance(raw, dict):
             return cls._error_default()
 
+        raw_score_val = _first_of(raw, "score", "rating", "marks", "grade", default=None)
+        has_explicit_score = raw_score_val is not None
         try:
-            score = _coerce_score(_first_of(raw, "score", "rating", "marks", "grade", default=75))
+            score = _coerce_score(raw_score_val) if has_explicit_score else 75.0
         except Exception:
             score = 75.0
+            has_explicit_score = False
 
-        verdict = _coerce_verdict(_first_of(raw, "verdict", "assessment", "result", "grade_level", default=""))
+        raw_verdict = _first_of(raw, "verdict", "assessment", "result", "grade_level", default="")
+        if raw_verdict != "":
+            verdict = _coerce_verdict(raw_verdict)
+        else:
+            verdict = "strong" if score >= 75 else ("acceptable" if score >= 50 else "weak")
+
+        score = _reconcile_score_and_verdict(score, verdict, has_explicit_score)
+
         action = _coerce_action(
             _first_of(raw, "next_action", "action", "next_step", "recommendation", default=""), verdict
         )
@@ -215,7 +236,10 @@ class AnswerEvaluation(BaseModel):
         off_topic = bool(raw.get("off_topic", raw.get("offtopic", False)))
         hint_needed = bool(raw.get("hint_needed", raw.get("needs_hint", raw.get("hint", False))))
 
-        # overrides hint_needed if the model judged it weak/off-topic
+        # Keep verdict & action aligned so weak/off-topic answers do not masquerade as advance
+        if off_topic and action == "advance":
+            action = "hint"
+            hint_needed = True
         if verdict == "weak" and not hint_needed and action != "advance":
             hint_needed = True
 
@@ -227,8 +251,6 @@ class AnswerEvaluation(BaseModel):
             next_action=action,
             weak_areas=_coerce_string_list(raw.get("weak_areas", raw.get("weak", [])))[:6],
             strong_areas=_coerce_string_list(raw.get("strong_areas", raw.get("strong", [])))[:6],
-            ideal_model_answer=str(raw.get("ideal_model_answer") or raw.get("model_answer") or "").strip(),
-            company_principle_alignment=str(raw.get("company_principle_alignment") or raw.get("principle_alignment") or "").strip(),
             follow_up_prompt=str(raw.get("follow_up_prompt") or raw.get("follow_up") or "").strip(),
         )
 
@@ -243,9 +265,40 @@ class AnswerEvaluation(BaseModel):
             next_action="advance",
             weak_areas=[],
             strong_areas=[],
-            ideal_model_answer="",
-            company_principle_alignment="",
             follow_up_prompt="",
+        )
+
+
+class ProblemCard(BaseModel):
+    """Structured coding or system-design brief shown cleanly alongside spoken dialogue."""
+
+    title: str = ""
+    statement: str = ""
+    example: str = ""
+    constraints: list[str] = Field(default_factory=list)
+    starter_code: str = ""
+    starter_language: str = "python"
+
+    @classmethod
+    def from_raw(cls, raw: Any, default_language: str = "python") -> "ProblemCard | None":
+        """Extract a clean `ProblemCard` from LLM JSON dict, returning None if unusable."""
+        if not isinstance(raw, dict):
+            return None
+        title = str(raw.get("problem_title") or raw.get("title") or "").strip()
+        statement = str(raw.get("problem_statement") or raw.get("statement") or raw.get("description") or "").strip()
+        if not title and not statement:
+            return None
+        example = str(raw.get("example") or raw.get("sample_io") or "").strip()
+        constraints = _coerce_string_list(raw.get("constraints", []))[:5]
+        starter_code = str(raw.get("starter_code") or "").rstrip()
+        lang = str(raw.get("starter_language") or raw.get("language") or default_language).strip().lower() or default_language
+        return cls(
+            title=title[:120],
+            statement=statement[:1600],
+            example=example[:500],
+            constraints=constraints,
+            starter_code=starter_code[:2000],
+            starter_language=lang,
         )
 
 

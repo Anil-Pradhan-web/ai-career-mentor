@@ -97,7 +97,7 @@ def get_user_dashboard_stats(current_user: User, db: Session) -> Dict[str, Any]:
     for feature in DAILY_LIMITS.keys():
         usage_today[feature] = get_usage(current_user.id, feature)
 
-    today_action_count = sum(usage_today.values())
+    rate_limit_today_sum = sum(usage_today.values())
     career_report_depth_today = 100 if usage_today.get("full_analysis", 0) > 0 else 0
 
     for f in GAP_BLOCK_DAYS.keys():
@@ -132,6 +132,9 @@ def get_user_dashboard_stats(current_user: User, db: Session) -> Dict[str, Any]:
         day_name = d.strftime("%a")
         count = next((cnt for log_date, cnt in weekly_logs if str(log_date) == date_str), 0)
         weekly_activity.append({"day": day_name, "actions": count})
+
+    db_today_count = int(weekly_activity[-1]["actions"]) if weekly_activity else 0
+    today_action_count = max(db_today_count, rate_limit_today_sum)
 
     # 3.5 Monthly activity (last 4 weeks)
     four_weeks_ago = today_start - timedelta(days=27)
@@ -178,7 +181,7 @@ def get_user_dashboard_stats(current_user: User, db: Session) -> Dict[str, Any]:
     activity_log = [
         {
             "label": log.action,
-            "time": log.created_at.isoformat(),
+            "time": iso_z(log.created_at) or "",
             "color": color_map.get(log.feature, "#818cf8"),
         }
         for log in recent_logs

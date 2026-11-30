@@ -7,7 +7,7 @@ import json
 import asyncio
 from datetime import datetime, timezone
 import time as _time
-from typing import Optional, Dict, Any, List
+from typing import Optional, Any
 from loguru import logger
 from fastapi import WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
@@ -17,32 +17,37 @@ from app.core.activity import log_activity
 from app.core.interview.session import (
     _get_user_from_token,
     build_compressed_resume_summary,
-    _extract_interview_score,
     active_sessions,
     _purge_stale_sessions,
+    extract_session_meta,
+    upsert_session_meta,
+    visible_chat_history,
 )
 from app.core.interview.prompts import (
     _build_interview_system_prompt,
-    _build_feedback_system_prompt,
+    build_challenge_brief_prompt,
     get_interview_phase_spec,
+    sanitize_prompt_input,
+    select_session_topics,
 )
 from app.core.interview.llm import (
     _stream_llm_response,
-    _generate_feedback_non_stream,
     _generate_json_non_stream,
 )
 from app.core.interview.constants import INTERVIEW_MODES
 from app.core.interview.evaluator import evaluate_answer
 from app.core.interview.memory import reset_profile, update_candidate_profile
-from app.core.interview.schemas import PhaseScore
+from app.core.interview.schemas import CandidateProfile, PhaseScore, ProblemCard
 from app.core.interview.state import (
     build_evaluation_guidance,
     build_hint_instruction,
     build_followup_instruction,
+    build_coding_clarification_instruction,
 )
 from app.core.interview.guardrails import (
     strip_markdown,
     validate_clean_spoken_turn,
+    clean_spoken_response,
 )
 from app.core.interview.feedback import (
     build_structured_feedback_prompt,
@@ -51,6 +56,8 @@ from app.core.interview.feedback import (
     combine_final_score,
     verdict_from_score,
 )
+
+MAX_CANDIDATE_MESSAGE_CHARS = 12000
 
 
 # ── Safe WebSocket Transmission Helpers ─────────────────────────────────────
@@ -62,8 +69,10 @@ async def _safe_send_json(ws: WebSocket, payload: dict) -> bool:
             return False
         await ws.send_json(payload)
         return True
+    except WebSocketDisconnect:
+        return False
     except Exception as e:
-        logger.warning(f"WS send failed (client gone): {type(e).__name__}")
+        logger.debug(f"WS send skipped (client closed): {type(e).__name__}")
         return False
 
 
@@ -89,7 +98,160 @@ async def _safe_close(ws: WebSocket, code: int = 1000) -> None:
 
 # ── Database Operations ─────────────────────────────────────────────────────
 
-def load_initial_interview_data(session_id: str, current_user_id: str, current_user_name: str, role: str, type: str):
+def _restore_int_counter(raw: Any) -> dict[int, int]:
+    """Deserialize string-keyed SQLite JSON dicts cleanly back into {int: int}."""
+    restored: dict[int, int] = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            try:
+                restored[int(k)] = int(v)
+            except (TypeError, ValueError):
+                pass
+    return restored
+
+
+def _serialize_session_meta(session_data: dict) -> dict[str, Any]:
+    """Build serializable metadata snapshot persisted inside InterviewSession.chat_history."""
+    profile = session_data.get("profile")
+    phase_scores = session_data.get("phase_scores") or []
+    return {
+        "role": session_data.get("role", "Software Engineer"),
+        "company": session_data.get("company", "A top tech company"),
+        "role_level": "fresher",
+        "mode": "full_mock",
+        "q2_topic": session_data.get("q2_topic"),
+        "q3_archetype": session_data.get("q3_archetype"),
+        "q2_topic_id": (session_data.get("q2_topic") or {}).get("id", ""),
+        "q3_archetype_id": (session_data.get("q3_archetype") or {}).get("id", ""),
+        "question_count": session_data.get("question_count", 0),
+        "total_questions": session_data.get("total_questions", 6),
+        "profile": profile.model_dump() if profile else CandidateProfile().model_dump(),
+        "phase_scores": [ps.model_dump() for ps in phase_scores],
+        "phase_evaluations": session_data.get("phase_evaluations", []),
+        "phase_probe_count": {str(k): v for k, v in (session_data.get("phase_probe_count") or {}).items()},
+        "phase_clarify_count": {str(k): v for k, v in (session_data.get("phase_clarify_count") or {}).items()},
+        "total_probes": int(session_data.get("total_probes", 0) or 0),
+        "quota_charged": bool(session_data.get("quota_charged", False)),
+    }
+
+
+def _build_persisted_history(session_data: dict) -> list[dict[str, Any]]:
+    """Combine clean visible chat history with persisted session_meta envelope."""
+    return upsert_session_meta(session_data.get("history", []), _serialize_session_meta(session_data))
+
+
+def _is_coding_approach_clarification(
+    candidate_text: str,
+    requires_code: bool,
+    clarify_used: int,
+) -> bool:
+    """True when candidate outlines approach or clarifies constraints before coding (once per coding block)."""
+    if not requires_code or clarify_used >= 1:
+        return False
+    text = (candidate_text or "").strip()
+    if not text or "```" in text:
+        return False
+    lower = text.lower()
+    evasion_phrases = ("i don't know", "i dont know", "no idea", "not sure", "skip", "pass")
+    if any(p in lower for p in evasion_phrases):
+        return False
+    # Treat multi-line code or explicit code keywords as an actual code solution attempt
+    if "\n" in text and any(tok in text for tok in ("def ", "class ", "function ", "return ", "SELECT ", "=>", "{")):
+        return False
+    return len(text.split()) >= 3
+
+
+async def _charge_quota_if_eligible(
+    session_data: dict,
+    current_user_id: str,
+    role: str,
+    conclude_early: bool = False,
+) -> None:
+    """Charge interview usage once minimum engagement is met (>=2 evaluated turns, or early wrap-up with >=1 answer)."""
+    if session_data.get("quota_charged"):
+        return
+    evaluated_turns = len(session_data.get("phase_evaluations") or [])
+    candidate_turns = len([m for m in session_data.get("history", []) if m.get("role") == "candidate"])
+    eligible = evaluated_turns >= 2 or (conclude_early and candidate_turns >= 1)
+    if not eligible:
+        return
+    await asyncio.to_thread(increment_usage, current_user_id, "interview")
+    await asyncio.to_thread(log_interview_start, current_user_id, role)
+    session_data["quota_charged"] = True
+
+
+async def _generate_challenge_brief_turn(
+    websocket: WebSocket,
+    transcript_messages: list[dict],
+    role: str,
+    company: str,
+    phase_spec: dict,
+    provider: str,
+    profile: CandidateProfile | None,
+    tts_queue: asyncio.Queue,
+    tts_enabled: bool,
+    tts_generation: int,
+    fallback_system_prompt: str,
+    fallback_turn_prompt: str,
+    avoid_titles: list[str] | None = None,
+) -> tuple[str, dict | None]:
+    """Generate a structured coding/design ProblemCard + concise spoken intro without blocking TTS."""
+    requires_code = bool(phase_spec.get("requires_code", False))
+    candidate_ctx = profile.to_prompt_text() if profile else ""
+    brief_prompt = build_challenge_brief_prompt(
+        role=role,
+        company=company,
+        requires_code=requires_code,
+        phase_spec=phase_spec,
+        candidate_context=candidate_ctx,
+        avoid_titles=avoid_titles,
+    )
+    context_msgs = transcript_messages[-4:] if transcript_messages else [
+        {"role": "user", "content": f"Present the challenge for {role} at {company} (fresher level)."}
+    ]
+    raw = await _generate_json_non_stream(
+        context_msgs,
+        brief_prompt,
+        agent_name="interview",
+        provider=provider,
+        max_tokens=1400,
+    )
+    card = ProblemCard.from_raw(raw) if isinstance(raw, dict) else None
+    spoken_intro = clean_spoken_response(str((raw or {}).get("spoken_intro") or ""))
+
+    if card is not None:
+        if not spoken_intro or len(spoken_intro) < 8:
+            spoken_intro = (
+                f"Let's tackle a practical coding exercise next. Review {card.title} on the card and walk me through or code your approach."
+                if requires_code
+                else f"Let's work through a focused design scenario. Take a look at {card.title} and start by outlining your assumptions and core components."
+            )
+        if not requires_code:
+            card.starter_code = ""
+            card.starter_language = ""
+        await _safe_send_json(websocket, {
+            "role": "interviewer_stream",
+            "content": spoken_intro,
+            "fragment": spoken_intro,
+        })
+        if tts_enabled:
+            await tts_queue.put((tts_generation, spoken_intro))
+        return spoken_intro, card.model_dump()
+
+    # Fallback cleanly to normal streaming if brief JSON failed
+    streamed = await _stream_llm_response(
+        context_msgs,
+        websocket,
+        fallback_turn_prompt or fallback_system_prompt,
+        provider=provider,
+        tts_queue=tts_queue,
+        tts_enabled=tts_enabled,
+        tts_generation=tts_generation,
+    )
+    return clean_spoken_response(streamed), None
+
+
+def load_initial_interview_data(session_id: str, current_user_id: str, current_user_name: str, role: str):
     from app.core.database import SessionLocal
     from app.models.models import InterviewSession, Resume
     db = SessionLocal()
@@ -109,7 +271,9 @@ def load_initial_interview_data(session_id: str, current_user_id: str, current_u
         elif session.user_id != current_user_id:
             return {"error": "unauthorized", "message": "This interview session does not belong to you."}
 
-        chat_history = session.chat_history or []
+        raw_history = list(session.chat_history or [])
+        session_status = session.status or "in_progress"
+        session_score = session.score
 
         latest_resume = db.query(Resume).filter(
             Resume.user_id == current_user_id
@@ -130,7 +294,37 @@ def load_initial_interview_data(session_id: str, current_user_id: str, current_u
             dummy_user = DummyUser(current_user_name)
             resume_summary = build_compressed_resume_summary(latest_resume, dummy_user, candidate_name=candidate_name)
 
-        return chat_history, candidate_name, resume_summary
+        recent_q2: list[str] = []
+        recent_q3: list[str] = []
+        recent_topic_ids: list[str] = []
+        prior_sessions = (
+            db.query(InterviewSession)
+            .filter(InterviewSession.user_id == current_user_id, InterviewSession.id != session_id)
+            .order_by(InterviewSession.created_at.desc())
+            .limit(6)
+            .all()
+        )
+        for prev in prior_sessions:
+            prev_meta = extract_session_meta(prev.chat_history)
+            if prev_meta.get("q2_topic_id"):
+                recent_topic_ids.append(str(prev_meta["q2_topic_id"]))
+            if prev_meta.get("q3_archetype_id"):
+                recent_topic_ids.append(str(prev_meta["q3_archetype_id"]))
+            for msg in visible_chat_history(prev.chat_history):
+                if msg.get("role") != "interviewer" or msg.get("is_follow_up"):
+                    continue
+                if msg.get("question_number") == 2 and msg.get("content"):
+                    recent_q2.append(str(msg["content"])[:140])
+                elif msg.get("question_number") == 3:
+                    pc = msg.get("problem_card")
+                    title = pc.get("title") if isinstance(pc, dict) else ""
+                    if title:
+                        recent_q3.append(str(title))
+                    elif msg.get("content"):
+                        recent_q3.append(str(msg["content"])[:100])
+
+        recent_hints = {"q2": recent_q2, "q3": recent_q3, "topic_ids": recent_topic_ids}
+        return raw_history, session_status, session_score, candidate_name, resume_summary, recent_hints
     finally:
         db.close()
 
@@ -143,7 +337,7 @@ def update_session_state(session_id: str, chat_history: list = None, status: str
         session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
         if session:
             if chat_history is not None:
-                session.chat_history = chat_history
+                session.chat_history = list(chat_history)
             if status is not None:
                 session.status = status
             if completed_at is not None:
@@ -166,6 +360,26 @@ def log_interview_start(current_user_id: str, role: str):
 
 # ── Context Assembly Helpers ────────────────────────────────────────────────
 
+def _format_message_with_problem_card(msg: dict) -> str:
+    """Include attached ProblemCard text so LLM context, evaluator, and scorecard see full problem constraints."""
+    content = str(msg.get("content") or "").strip()
+    pc = msg.get("problem_card")
+    if isinstance(pc, dict) and (pc.get("title") or pc.get("statement")):
+        parts = [content] if content else []
+        title = pc.get("title", "")
+        stmt = pc.get("statement", "")
+        example = pc.get("example", "")
+        constraints = pc.get("constraints") or []
+        block = f"\n[Problem Brief: {title}]\n{stmt}".strip()
+        if example:
+            block += f"\nExample: {example}"
+        if constraints:
+            block += "\nConstraints: " + "; ".join(str(c) for c in constraints)
+        parts.append(block)
+        return "\n".join(parts).strip()
+    return content
+
+
 def _build_llm_messages(history: list, max_turns: int = 12) -> list:
     """Build recent chat history for the interviewer LLM context."""
     selected_history = [m for m in history if m.get("role") in ("interviewer", "candidate")]
@@ -174,20 +388,39 @@ def _build_llm_messages(history: list, max_turns: int = 12) -> list:
 
     llm_messages = []
     for msg in selected_history:
-        if msg.get("content"):
+        formatted = _format_message_with_problem_card(msg)
+        if formatted:
             r = "assistant" if msg["role"] == "interviewer" else "user"
-            llm_messages.append({"role": r, "content": msg["content"]})
+            llm_messages.append({"role": r, "content": formatted})
     return llm_messages
 
 
 def _last_interviewer_question(history: list) -> str:
-    """Return the most recent interviewer prompt/question from session history."""
+    """Return the most recent interviewer prompt/question plus active ProblemCard if present."""
+    last_msg = None
     for msg in reversed(history):
         if msg.get("role") == "interviewer" and msg.get("type") in ("question", "first_question", None):
-            content = msg.get("content", "")
-            if content:
-                return content
-    return ""
+            if msg.get("content") or msg.get("problem_card"):
+                last_msg = msg
+                break
+    if not last_msg:
+        return ""
+    base = _format_message_with_problem_card(last_msg)
+    # If the latest turn was a follow-up/clarification without its own ProblemCard, attach the card from the same round
+    if not last_msg.get("problem_card") and last_msg.get("question_number") is not None:
+        q_num = last_msg.get("question_number")
+        for earlier in reversed(history):
+            if (
+                earlier is not last_msg
+                and earlier.get("role") == "interviewer"
+                and earlier.get("question_number") == q_num
+                and isinstance(earlier.get("problem_card"), dict)
+            ):
+                pc_text = _format_message_with_problem_card({"content": "", "problem_card": earlier["problem_card"]})
+                if pc_text:
+                    return f"{pc_text}\nFollow-up: {base}".strip()
+                break
+    return base
 
 
 def _record_phase_evaluation(
@@ -233,10 +466,8 @@ async def _generate_feedback_report(
     session_data: dict,
     role: str,
     company: str,
-    interview_type: str,
     provider: str,
-    role_level: str = "fresher",
-    total_questions: int = 6
+    total_questions: int = 6,
 ) -> float:
     """Generates accuracy-grounded 360-degree scorecard blending report & per-turn evaluations."""
     completed_at_now = datetime.now(timezone.utc)
@@ -245,14 +476,16 @@ async def _generate_feedback_report(
     candidate_answers = 0
     for msg in session_data["history"]:
         role_m = msg.get("role", "")
-        content = msg.get("content", "")
         msg_type = msg.get("type", "")
-        if role_m == "system" or not content or msg_type == "feedback":
+        if role_m == "system" or msg_type in ("feedback", "session_meta"):
+            continue
+        formatted = _format_message_with_problem_card(msg)
+        if not formatted:
             continue
         if role_m == "candidate":
             candidate_answers += 1
         label = "Interviewer" if role_m == "interviewer" else "Candidate"
-        clean_transcript.append(f"{label}: {content}")
+        clean_transcript.append(f"{label}: {formatted}")
     transcript_text = "\n\n".join(clean_transcript)
 
     phase_scores_objs: list[PhaseScore] = session_data.get("phase_scores", [])
@@ -267,20 +500,19 @@ async def _generate_feedback_report(
 
     try:
         feedback_prompt = build_structured_feedback_prompt(
-            role, company, interview_type, role_level, total_questions=total_questions
+            role, company, total_questions=total_questions
         )
         user_payload = {
             "role": role,
             "company": company,
-            "interview_type": interview_type,
-            "role_level": role_level,
+            "role_level": "fresher",
             "completion": {
                 "answered_questions": len(phase_evaluations) or candidate_answers,
                 "total_planned_questions": total_questions,
             },
             "candidate_profile": profile.model_dump() if profile else {},
             "phase_evaluations": phase_evaluations,
-            "transcript": transcript_text[:12000],
+            "transcript": transcript_text[:8000],
         }
         user_content = json.dumps(user_payload, ensure_ascii=False)
 
@@ -289,7 +521,8 @@ async def _generate_feedback_report(
             feedback_prompt,
             agent_name="interview_feedback",
             provider=provider,
-            max_tokens=1400,
+            max_tokens=2000,
+            timeout=28.0,
         )
 
         parsed_report = parse_feedback_report(raw)
@@ -297,29 +530,14 @@ async def _generate_feedback_report(
             report_score = parsed_report.overall_score
             logger.info(f"[interview] Raw structured scorecard generated: score={report_score}, verdict={parsed_report.hiring_verdict}")
         else:
-            logger.warning("[interview] Scorecard JSON parse failed; falling back to legacy evaluation.")
+            logger.warning("[interview] Scorecard JSON parse failed; using deterministic summary fallback.")
     except Exception as e:
         logger.warning(f"[interview] Structured feedback error: {e}")
 
     answered_count = len(phase_evaluations) if phase_evaluations else candidate_answers
-
-    # Fallback if structured generation was empty or failed
-    if parsed_report is None and candidate_answers > 0:
-        feedback_prompt_legacy = _build_feedback_system_prompt(role, company, interview_type, role_level)
-        legacy_text = await _generate_feedback_non_stream(
-            [{"role": "user", "content": f"Interview transcript:\n{transcript_text}"}],
-            feedback_prompt_legacy,
-            provider=provider,
-        )
-        report_score = _extract_interview_score(legacy_text)
-        final_score = combine_final_score(
-            report_score, raw_phase_scores, answered_count=answered_count, total_questions=total_questions
-        )
-        feedback_content = legacy_text
-    else:
-        final_score = combine_final_score(
-            report_score, raw_phase_scores, answered_count=answered_count, total_questions=total_questions
-        )
+    final_score = combine_final_score(
+        report_score, raw_phase_scores, answered_count=answered_count, total_questions=total_questions
+    )
 
     is_incomplete = answered_count < total_questions
     if parsed_report is not None:
@@ -327,11 +545,11 @@ async def _generate_feedback_report(
         parsed_report.hiring_verdict = verdict_from_score(final_score, is_incomplete=is_incomplete)
         feedback_content = render_feedback_markdown(parsed_report)
         scorecard_data = parsed_report.model_dump()
-    elif not feedback_content:
-        verdict = verdict_from_score(final_score, is_incomplete=True)
+    else:
+        verdict = verdict_from_score(final_score, is_incomplete=is_incomplete)
         feedback_content = (
             f"### Hiring Verdict: **{verdict}** ({int(round(final_score))}/100)\n\n"
-            "**Executive Summary:** Session ended before completing sufficient questions for a full hiring signal.\n\n"
+            "**Executive Summary:** Structured scorecard generation was unavailable; final score combines completed round evaluations.\n\n"
             f"OVERALL SCORE : {int(round(final_score))}/100"
         )
 
@@ -347,7 +565,7 @@ async def _generate_feedback_report(
     await asyncio.to_thread(
         update_session_state,
         session_id,
-        chat_history=session_data["history"],
+        chat_history=_build_persisted_history(session_data),
         status="completed",
         completed_at=completed_at_now,
         score=final_score,
@@ -373,22 +591,17 @@ async def handle_websocket_connection(
     company_style: str | None,
     company_tier: str | None,
     token: str | None,
-    type: str,
     provider: str,
-    role_level: str = "fresher",
-    mode: str = "full_mock",
-    topic_focus: str = "",
-    db: Any = None,
+    tts_enabled: bool = True,
 ):
-    """Orchestrates real-time conversational streaming, per-turn accuracy evaluation, TTS audio, and state."""
+    """Orchestrates real-time conversational streaming, per-turn accuracy evaluation, non-blocking TTS, and state."""
     active_session_key = None
     session_data = None
 
-    # Enforce strict 2-mode support (`full_mock` | `topic_drill`)
-    normalized_mode = mode if mode in INTERVIEW_MODES else "full_mock"
-    effective_interview_type = "behavioral" if (normalized_mode == "topic_drill" and topic_focus == "behavioral") else (
-        "technical" if normalized_mode == "topic_drill" else type
-    )
+    role = sanitize_prompt_input(role, max_len=80, default="Software Engineer")
+    company = sanitize_prompt_input(company, max_len=80, default="A top tech company")
+    company_style = sanitize_prompt_input(company_style, max_len=240, default="")
+    company_tier = sanitize_prompt_input(company_tier, max_len=32, default="other")
 
     resolved_token = token
     negotiated_subprotocol = None
@@ -426,7 +639,7 @@ async def handle_websocket_connection(
         try:
             init_frame_raw = await asyncio.wait_for(websocket.receive_text(), timeout=4.0)
             init_data = json.loads(init_frame_raw)
-            if init_data.get("type") == "auth" and init_data.get("token"):
+            if isinstance(init_data, dict) and init_data.get("type") == "auth" and init_data.get("token"):
                 temp_db2 = SessionLocal()
                 try:
                     current_user = _get_user_from_token(init_data["token"], temp_db2)
@@ -450,11 +663,11 @@ async def handle_websocket_connection(
     else:
         await websocket.accept(subprotocol=negotiated_subprotocol)
 
-    logger.info(f"[interview] WebSocket client accepted for session {session_id} (user={current_user_id}, role={role}, company={company}, mode={normalized_mode})")
+    logger.info(f"[interview] WebSocket client accepted for session {session_id} (user={current_user_id}, role={role}, company={company})")
     if not await _safe_send_json(websocket, {"role": "system", "content": "Connected. Preparing your interview..."}):
         return
 
-    res = await asyncio.to_thread(load_initial_interview_data, session_id, current_user_id, current_user_name, role, effective_interview_type)
+    res = await asyncio.to_thread(load_initial_interview_data, session_id, current_user_id, current_user_name, role)
     if isinstance(res, dict) and res.get("error") == "limit_exceeded":
         await _safe_send_json(websocket, {
             "role": "system",
@@ -472,152 +685,230 @@ async def handle_websocket_connection(
         await _safe_close(websocket, code=1008)
         return
 
-    chat_history, candidate_name, resume_summary = res
-    question_count = len([
+    raw_history, session_status, persisted_score, candidate_name, resume_summary, recent_hints = res
+    meta = extract_session_meta(raw_history)
+    chat_history = visible_chat_history(raw_history)
+
+    if meta:
+        role = sanitize_prompt_input(meta.get("role"), max_len=80, default=role)
+        company = sanitize_prompt_input(meta.get("company"), max_len=80, default=company)
+
+    topic_selection = select_session_topics(
+        role=role,
+        recent_q2_questions=recent_hints.get("q2"),
+        recent_q3_titles=recent_hints.get("q3"),
+        recent_topic_ids=recent_hints.get("topic_ids"),
+    )
+    q2_topic = meta.get("q2_topic") if isinstance(meta.get("q2_topic"), dict) else topic_selection["q2_topic"]
+    q3_archetype = meta.get("q3_archetype") if isinstance(meta.get("q3_archetype"), dict) else topic_selection["q3_archetype"]
+    avoid_q2 = topic_selection["avoid_q2"]
+    avoid_q3 = topic_selection["avoid_q3"]
+
+    counted_questions = len([
         m for m in chat_history
         if (m.get("role") == "interviewer" and m.get("type") in ("question", "first_question") and not m.get("is_follow_up"))
     ])
+    restored_q_count = int(meta.get("question_count") or counted_questions or 0)
 
-    mode_config = INTERVIEW_MODES[normalized_mode]
-    total_questions = mode_config["default_questions"]
+    total_questions = int(meta.get("total_questions") or INTERVIEW_MODES["full_mock"]["default_questions"])
     active_session_key = f"{current_user_id}:{session_id}"
 
     system_prompt = _build_interview_system_prompt(
         role=role,
         company=company,
-        company_style=company_style or "",
-        company_tier=company_tier or "other",
-        interview_type=effective_interview_type,
+        company_style=company_style,
+        company_tier=company_tier,
         resume_summary=resume_summary,
         candidate_name=candidate_name,
-        session_id=session_id,
-        role_level=role_level,
-        mode=normalized_mode,
-        topic_focus=topic_focus,
         total_questions=total_questions,
+        q2_topic=q2_topic,
+        q3_archetype=q3_archetype,
     )
 
     _purge_stale_sessions()
 
-    if active_session_key not in active_sessions:
-        active_sessions[active_session_key] = {
-            "history": chat_history,
-            "question_count": question_count,
-            "total_questions": total_questions,
-            "system_prompt": system_prompt,
-            "mode": normalized_mode,
-            "topic_focus": topic_focus,
-            "created_at": _time.time(),
-            "role_level": role_level,
-            "profile": reset_profile(),
-            "phase_scores": [],
-            "phase_evaluations": [],
-            "phase_probe_count": {},
-            "total_probes": 0,
-        }
+    restored_scores: list[PhaseScore] = []
+    for raw_ps in meta.get("phase_scores") or []:
+        if isinstance(raw_ps, dict):
+            try:
+                restored_scores.append(PhaseScore(**raw_ps))
+            except Exception:
+                pass
 
+    restored_probe_count = _restore_int_counter(meta.get("phase_probe_count"))
+    restored_clarify_count = _restore_int_counter(meta.get("phase_clarify_count"))
+
+    active_sessions[active_session_key] = {
+        "history": chat_history,
+        "question_count": restored_q_count,
+        "total_questions": total_questions,
+        "system_prompt": system_prompt,
+        "role": role,
+        "company": company,
+        "q2_topic": q2_topic,
+        "q3_archetype": q3_archetype,
+        "avoid_q2": avoid_q2,
+        "avoid_q3": avoid_q3,
+        "created_at": _time.time(),
+        "profile": CandidateProfile.from_raw(meta.get("profile")) if meta.get("profile") else reset_profile(),
+        "phase_scores": restored_scores,
+        "phase_evaluations": list(meta.get("phase_evaluations") or []),
+        "phase_probe_count": restored_probe_count,
+        "phase_clarify_count": restored_clarify_count,
+        "total_probes": int(meta.get("total_probes", 0) or 0),
+        "quota_charged": bool(meta.get("quota_charged", False)),
+        "tts_enabled": bool(tts_enabled),
+        "tts_generation": 0,
+    }
     session_data = active_sessions[active_session_key]
 
-    # ── Background Guardrailed Edge-TTS Worker ──────────────────────────────
-    persistent_tts_queue = asyncio.Queue()
+    # ── Background Non-Blocking Guardrailed Edge-TTS Worker ─────────────────
+    persistent_tts_queue: asyncio.Queue = asyncio.Queue()
 
     async def _persistent_tts_worker():
         while True:
-            try:
-                paragraph = await asyncio.wait_for(persistent_tts_queue.get(), timeout=180)
-            except asyncio.TimeoutError:
-                break
-            if paragraph is None:
+            item = await persistent_tts_queue.get()
+            if item is None:
                 persistent_tts_queue.task_done()
                 break
-            spoken_clean = strip_markdown(paragraph)
-            if spoken_clean:
-                try:
+            try:
+                if isinstance(item, tuple):
+                    item_gen, paragraph = item
+                    if item_gen != session_data.get("tts_generation", 0) or not session_data.get("tts_enabled", True):
+                        continue
+                else:
+                    paragraph = item
+                    if not session_data.get("tts_enabled", True):
+                        continue
+
+                spoken_clean = strip_markdown(paragraph)
+                if len(spoken_clean.strip()) >= 8 and websocket.client_state == WebSocketState.CONNECTED:
                     from app.core.voice.voice_engine import generate_audio_base64
                     audio_result = await generate_audio_base64(spoken_clean)
-                    if audio_result and audio_result.get("audio"):
+                    if (
+                        audio_result
+                        and audio_result.get("audio")
+                        and session_data.get("tts_enabled", True)
+                        and (not isinstance(item, tuple) or item[0] == session_data.get("tts_generation", 0))
+                    ):
                         await _safe_send_json(websocket, {
                             "role": "interviewer",
                             "audio": audio_result["audio"],
+                            "format": audio_result.get("format", "mp3"),
                             "fragment": True,
                         })
-                except Exception as e:
-                    logger.error(f"TTS pipeline error: {e}")
-            persistent_tts_queue.task_done()
+            except Exception as e:
+                logger.error(f"TTS pipeline error: {e}")
+            finally:
+                persistent_tts_queue.task_done()
 
     tts_worker_task = asyncio.create_task(_persistent_tts_worker())
 
-    # ── Send Opening Question if New Session ────────────────────────────────
-    if not session_data["history"]:
-        phase_1 = get_interview_phase_spec(
-            1, total_questions, mode=normalized_mode, topic_focus=topic_focus,
-            interview_type=effective_interview_type, role=role, company=company, role_level=role_level
-        )
-        first_user_prompt = (
-            f"I am ready to begin the {role} interview at {company} (Seniority: {role_level}).\n"
-            f"CURRENT PHASE: {phase_1['phase_title']}\n"
-            f"PHASE OBJECTIVE: {phase_1['phase_goal']}\n"
-            f"TARGET CONCEPTS: {phase_1['concept_guidance']}\n"
-            f"COMPANY DOMAIN: Frame the context around {phase_1['company_context']} (assessing '{phase_1['principle']}').\n\n"
-            f"INSTRUCTIONS FOR YOUR OPENING TURN:\n"
-            f"1. Give a warm, realistic one-sentence welcome as an interviewer at {company}.\n"
-            f"2. Ask your opening question strictly addressing {phase_1['phase_title']} ({phase_1['concept_guidance']}).\n"
-            f"3. Ask EXACTLY ONE question. Do not bundle multiple sub-questions.\n"
-            f"4. Keep your entire spoken response crisp (under 45 words total)."
-        )
-        if websocket.client_state != WebSocketState.CONNECTED:
-            return
-
-        first_msg = [{"role": "user", "content": first_user_prompt}]
-
-        try:
-            msg_content = await _stream_llm_response(
-                first_msg, websocket, system_prompt, provider=provider, tts_queue=persistent_tts_queue
-            )
-        except Exception as e:
-            logger.error(f"Opening interview turn failed: {e}")
-            await _safe_send_json(websocket, {"role": "system", "type": "error", "content": "Failed to start interview. Please retry."})
-            await _safe_close(websocket, code=1011)
-            return
-
-        if websocket.client_state != WebSocketState.CONNECTED:
-            return
-
-        ok_turn, _reasons = validate_clean_spoken_turn(msg_content or "")
-        if not msg_content or not ok_turn and len((msg_content or "").strip()) < 10:
-            msg_content = f"Hello {candidate_name}, welcome to your {company} interview! To begin, could you walk me through a technical system or project you recently designed and your core architectural decisions?"
-
-        session_data["history"].append({
-            "role": "interviewer",
-            "type": "question",
-            "content": msg_content,
-            "question_number": 1,
-            "total_questions": total_questions,
-            "phase_title": phase_1["phase_title"],
-            "company_principle_alignment": phase_1["principle"],
-            "requires_code": phase_1.get("requires_code", False),
-        })
-        session_data["question_count"] = 1
-
-        await asyncio.to_thread(update_session_state, session_id, chat_history=session_data["history"])
-
-        await _safe_send_json(websocket, {
-            "role": "interviewer",
-            "type": "question",
-            "content": msg_content,
-            "question_number": 1,
-            "total_questions": total_questions,
-            "phase_title": phase_1["phase_title"],
-            "company_principle_alignment": phase_1["principle"],
-            "requires_code": phase_1.get("requires_code", False),
-        })
-
-        if websocket.client_state == WebSocketState.CONNECTED:
-            increment_usage(current_user_id, "interview")
-            await asyncio.to_thread(log_interview_start, current_user_id, role)
-
-    # ── Conversational Streaming Loop ───────────────────────────────────────
+    # ── Resume Existing Session OR Send Opening Question ────────────────────
     try:
+        if session_data["history"]:
+            last_q_msg = next((m for m in reversed(session_data["history"]) if m.get("role") == "interviewer"), {})
+            active_problem_card = next(
+                (m.get("problem_card") for m in reversed(session_data["history"]) if m.get("role") == "interviewer" and m.get("problem_card")),
+                None,
+            )
+            existing_feedback = next((m for m in reversed(session_data["history"]) if m.get("type") == "feedback"), None)
+            await _safe_send_json(websocket, {
+                "role": "system",
+                "type": "session_resume",
+                "messages": [m for m in session_data["history"] if m.get("type") != "feedback"],
+                "question_number": max(1, session_data["question_count"]),
+                "total_questions": total_questions,
+                "phase_title": last_q_msg.get("phase_title", ""),
+                "requires_code": bool(last_q_msg.get("requires_code", False)),
+                "problem_card": active_problem_card,
+                "completed": session_status == "completed",
+                "score": persisted_score if persisted_score is not None else (existing_feedback.get("score") if existing_feedback else None),
+                "feedback": existing_feedback.get("content", "") if existing_feedback else "",
+                "scorecard": existing_feedback.get("scorecard") if existing_feedback else None,
+            })
+            if session_status == "completed":
+                await _safe_close(websocket, code=1000)
+                return
+        else:
+            phase_1 = get_interview_phase_spec(
+                1, total_questions, role=role, company=company
+            )
+            first_user_prompt = (
+                f"I am ready to begin the fresher interview at {company} for the {role} position.\n"
+                f"CURRENT STAGE: {phase_1.get('stage_name', phase_1['phase_title'])}\n"
+                f"OBJECTIVE: {phase_1['phase_goal']}\n"
+                f"TARGET CONCEPTS: {phase_1['concept_guidance']}\n"
+                f"COMPANY DOMAIN: Frame context naturally around {phase_1['company_context']}.\n\n"
+                "INSTRUCTIONS FOR YOUR OPENING TURN:\n"
+                f"1. Give a warm, friendly one-sentence welcome to {company}'s interview.\n"
+                f"2. Ask ONE crisp opening question: {phase_1['concept_guidance']}.\n"
+                "3. Ask ONLY ONE question. Keep tone conversational, encouraging, and fresher-friendly.\n"
+                "4. Keep your entire spoken response under 40 words total."
+            )
+            if websocket.client_state != WebSocketState.CONNECTED:
+                return
+
+            first_msg = [{"role": "user", "content": first_user_prompt}]
+            problem_card = None
+
+            try:
+                if phase_1.get("requires_brief_card"):
+                    msg_content, problem_card = await _generate_challenge_brief_turn(
+                        websocket=websocket,
+                        transcript_messages=[],
+                        role=role,
+                        company=company,
+                        phase_spec=phase_1,
+                        provider=provider,
+                        profile=session_data["profile"],
+                        tts_queue=persistent_tts_queue,
+                        tts_enabled=session_data["tts_enabled"],
+                        tts_generation=session_data["tts_generation"],
+                        fallback_system_prompt=system_prompt,
+                        fallback_turn_prompt=first_user_prompt,
+                    )
+                else:
+                    msg_content = await _stream_llm_response(
+                        first_msg,
+                        websocket,
+                        system_prompt,
+                        provider=provider,
+                        tts_queue=persistent_tts_queue,
+                        tts_enabled=session_data["tts_enabled"],
+                        tts_generation=session_data["tts_generation"],
+                    )
+            except Exception as e:
+                logger.error(f"Opening interview turn failed: {e}")
+                await _safe_send_json(websocket, {"role": "system", "type": "error", "content": "Failed to start interview. Please retry."})
+                await _safe_close(websocket, code=1011)
+                return
+
+            if websocket.client_state != WebSocketState.CONNECTED:
+                return
+
+            msg_content = clean_spoken_response(msg_content or "")
+            ok_turn, _reasons = validate_clean_spoken_turn(msg_content)
+            if not msg_content or (not ok_turn and len(msg_content.strip()) < 10):
+                msg_content = f"Hi {candidate_name}, welcome to your {company} interview! To get us started, could you briefly introduce yourself, your background, and the skills you enjoy working with?"
+
+            q1_frame = {
+                "role": "interviewer",
+                "type": "question",
+                "content": msg_content,
+                "question_number": 1,
+                "total_questions": total_questions,
+                "phase_title": phase_1["phase_title"],
+                "requires_code": phase_1.get("requires_code", False),
+                "problem_card": problem_card,
+            }
+            session_data["history"].append(dict(q1_frame))
+            session_data["question_count"] = 1
+
+            await asyncio.to_thread(update_session_state, session_id, chat_history=_build_persisted_history(session_data))
+            await _safe_send_json(websocket, q1_frame)
+
+        # ── Conversational Streaming Loop ───────────────────────────────────
         while True:
             raw_incoming = await websocket.receive_text()
 
@@ -635,29 +926,104 @@ async def handle_websocket_connection(
             if raw_incoming.startswith("{") and raw_incoming.endswith("}"):
                 try:
                     parsed_incoming = json.loads(raw_incoming)
+                except Exception:
+                    parsed_incoming = None
+
+                if isinstance(parsed_incoming, dict):
+                    ctrl_type = parsed_incoming.get("type")
+                    if ctrl_type == "ping":
+                        await _safe_send_text(websocket, "__pong__")
+                        continue
+                    if ctrl_type == "auth":
+                        # Redundant post-subprotocol auth frame — ignore so JWT never enters history/LLM
+                        continue
+                    if ctrl_type == "tts_preference":
+                        enabled = bool(parsed_incoming.get("enabled", True))
+                        session_data["tts_enabled"] = enabled
+                        if not enabled:
+                            session_data["tts_generation"] += 1
+                        continue
+
                     if parsed_incoming.get("action") in ("conclude_early", "wrap_up"):
                         conclude_early = True
-                    candidate_text = parsed_incoming.get("content") or parsed_incoming.get("text") or candidate_text
-                except Exception:
-                    pass
+                    candidate_text = str(parsed_incoming.get("content") or parsed_incoming.get("text") or "").strip()
+                    if not conclude_early and not candidate_text:
+                        continue
 
             if raw_incoming in ("__conclude__", "wrap_up_early"):
                 conclude_early = True
+                candidate_text = ""
 
-            curr_q = session_data.get("question_count", 1)
+            if len(candidate_text) > MAX_CANDIDATE_MESSAGE_CHARS:
+                candidate_text = candidate_text[:MAX_CANDIDATE_MESSAGE_CHARS]
 
-            # Evaluate candidate answer via private evaluator before advancing
+            # Supersede any unfinished audio synthesis from the previous interviewer turn
+            session_data["tts_generation"] += 1
+
+            curr_q = max(1, session_data.get("question_count", 1))
             last_ev = None
             curr_spec = get_interview_phase_spec(
-                curr_q, total_questions, mode=normalized_mode, topic_focus=topic_focus,
-                interview_type=effective_interview_type, role=role, company=company, role_level=role_level
+                curr_q,
+                total_questions,
+                role=role,
+                company=company,
+                q2_topic=session_data.get("q2_topic"),
+                q3_archetype=session_data.get("q3_archetype"),
+                avoid_q2=session_data.get("avoid_q2"),
             )
 
             if candidate_text and not conclude_early:
                 session_data["history"].append({"role": "candidate", "content": candidate_text})
-                await asyncio.to_thread(update_session_state, session_id, chat_history=session_data["history"])
+                await asyncio.to_thread(update_session_state, session_id, chat_history=_build_persisted_history(session_data))
 
                 last_question_asked = _last_interviewer_question(session_data["history"])
+                clarify_used = session_data["phase_clarify_count"].get(curr_q, 0)
+
+                if _is_coding_approach_clarification(
+                    candidate_text,
+                    bool(curr_spec.get("requires_code", False)),
+                    clarify_used,
+                ):
+                    session_data["phase_clarify_count"][curr_q] = clarify_used + 1
+                    clarify_prompt = (
+                        f"{system_prompt}\n\n"
+                        f"{build_coding_clarification_instruction(last_question_asked)}"
+                    )
+                    transcript_messages = _build_llm_messages(session_data["history"])
+                    try:
+                        msg_content = await _stream_llm_response(
+                            transcript_messages,
+                            websocket,
+                            clarify_prompt,
+                            provider=provider,
+                            tts_queue=persistent_tts_queue,
+                            tts_enabled=session_data["tts_enabled"],
+                            tts_generation=session_data["tts_generation"],
+                        )
+                    except Exception as e:
+                        logger.warning(f"Coding clarification stream failed: {e}")
+                        msg_content = ""
+
+                    msg_content = clean_spoken_response(msg_content)
+                    if not msg_content:
+                        msg_content = "Good approach! Assumptions are clear — go ahead and implement your solution in the Code Editor and submit when ready."
+
+                    clarify_frame = {
+                        "role": "interviewer",
+                        "type": "question",
+                        "is_follow_up": True,
+                        "is_clarification": True,
+                        "content": msg_content,
+                        "question_number": curr_q,
+                        "total_questions": total_questions,
+                        "phase_title": curr_spec["phase_title"],
+                        "requires_code": True,
+                    }
+                    session_data["history"].append(dict(clarify_frame))
+                    await asyncio.to_thread(update_session_state, session_id, chat_history=_build_persisted_history(session_data))
+                    await _safe_send_json(websocket, clarify_frame)
+                    continue
+
                 profile = session_data["profile"]
                 is_retry = session_data["phase_probe_count"].get(curr_q, 0) > 0
 
@@ -665,7 +1031,7 @@ async def handle_websocket_connection(
                     question=last_question_asked,
                     answer=candidate_text,
                     phase=curr_q,
-                    experience_level=role_level,
+                    experience_level="fresher",
                     candidate_context=profile.to_prompt_text(),
                     provider=provider,
                 )
@@ -674,19 +1040,35 @@ async def handle_websocket_connection(
                     session_data, curr_q, curr_spec["phase_title"], last_question_asked, last_ev, is_retry=is_retry
                 )
 
-            # Determine whether to probe same phase once (max 1 probe per phase, max 2 probes/session)
+            await _charge_quota_if_eligible(session_data, current_user_id, role, conclude_early=conclude_early)
+            await asyncio.to_thread(update_session_state, session_id, chat_history=_build_persisted_history(session_data))
+
             probe_count_for_phase = session_data["phase_probe_count"].get(curr_q, 0)
             total_probes = session_data.get("total_probes", 0)
+            wants_hint = bool(last_ev and (last_ev.next_action == "hint" or last_ev.off_topic or last_ev.verdict == "weak"))
+            wants_followup = bool(
+                last_ev
+                and not wants_hint
+                and last_ev.verdict == "strong"
+                and last_ev.next_action == "followup"
+                and bool((last_ev.follow_up_prompt or "").strip())
+            )
             should_probe_same_phase = (
                 not conclude_early
                 and last_ev is not None
                 and probe_count_for_phase < 1
-                and total_probes < 2
+                and total_probes < 3
                 and curr_q < total_questions
-                and (last_ev.next_action == "hint" or last_ev.off_topic or last_ev.verdict == "weak")
+                and (wants_hint or wants_followup)
             )
 
-            is_final_turn = conclude_early or (curr_q >= total_questions and not should_probe_same_phase)
+            candidate_turn_count = len([m for m in session_data["history"] if m.get("role") == "candidate"])
+            max_session_turns = total_questions + 5
+            is_final_turn = (
+                conclude_early
+                or candidate_turn_count >= max_session_turns
+                or (curr_q >= total_questions and not should_probe_same_phase)
+            )
             transcript_messages = _build_llm_messages(session_data["history"])
 
             if is_final_turn:
@@ -695,73 +1077,96 @@ async def handle_websocket_connection(
                     "CURRENT STAGE: FINAL WRAP-UP & CONCLUSION.\n"
                     "INSTRUCTIONS:\n"
                     "1. Briefly acknowledge the candidate's last answer honestly in 1 sentence (no false praise).\n"
-                    "2. Thank them warmly for their time and state that evaluation is complete.\n"
+                    "2. Thank them warmly for their time and state that the interview is complete.\n"
                     "3. Inform them that you are assembling their 360-degree performance scorecard.\n"
                     "4. Do NOT ask any further questions."
                 )
 
                 await _safe_send_json(websocket, {"role": "system", "content": "Interview concluding..."})
 
-                msg_content = await _stream_llm_response(
-                    transcript_messages, websocket, conclude_turn_prompt, provider=provider, tts_queue=persistent_tts_queue
-                )
+                try:
+                    msg_content = await _stream_llm_response(
+                        transcript_messages,
+                        websocket,
+                        conclude_turn_prompt,
+                        provider=provider,
+                        tts_queue=persistent_tts_queue,
+                        tts_enabled=session_data["tts_enabled"],
+                        tts_generation=session_data["tts_generation"],
+                    )
+                except Exception as e:
+                    logger.warning(f"Concluding remark stream failed: {e}")
+                    msg_content = ""
+
+                msg_content = clean_spoken_response(msg_content)
                 if not msg_content:
                     msg_content = "Thank you for your time today! That concludes our interview session. I'll now prepare your detailed 360-degree scorecard."
 
-                session_data["history"].append({
+                conclude_frame = {
                     "role": "interviewer",
                     "type": "concluding",
                     "content": msg_content,
                     "question_number": curr_q,
                     "total_questions": total_questions,
-                })
-                await _safe_send_json(websocket, {
-                    "role": "interviewer",
-                    "type": "concluding",
-                    "content": msg_content,
-                    "question_number": curr_q,
-                    "total_questions": total_questions,
-                })
-
-                await asyncio.sleep(2)
+                }
+                session_data["history"].append(dict(conclude_frame))
+                await _safe_send_json(websocket, conclude_frame)
 
                 await _generate_feedback_report(
-                    websocket, session_id, session_data, role, company, effective_interview_type, provider,
-                    role_level=role_level, total_questions=total_questions
+                    websocket, session_id, session_data, role, company, provider,
+                    total_questions=total_questions
                 )
 
-                await asyncio.sleep(2)
                 await _safe_close(websocket, code=1000)
                 break
 
             elif should_probe_same_phase:
-                # ── Adaptive Hint / Clarification Probe Within Current Phase ──
                 session_data["phase_probe_count"][curr_q] = probe_count_for_phase + 1
                 session_data["total_probes"] = total_probes + 1
 
                 guidance = build_evaluation_guidance(last_ev.weak_areas, last_ev.strong_areas, last_ev.verdict)
-                hint_block = build_hint_instruction(guidance)
+                adaptive_instruction = (
+                    build_hint_instruction(guidance)
+                    if wants_hint
+                    else build_followup_instruction(guidance, last_ev.follow_up_prompt or "")
+                )
                 off_topic_note = (
-                    "The candidate went off-topic or skipped key assumptions — firmly redirect them back to the exact question."
+                    "The candidate went off-topic or skipped key assumptions — firmly redirect them back to the active question."
                     if last_ev.off_topic else ""
                 )
                 probe_prompt = (
                     f"{system_prompt}\n\n"
-                    f"CURRENT INTERVIEW PHASE (CLARIFYING FOLLOW-UP): {curr_spec['phase_title']}\n"
+                    f"CURRENT INTERVIEW STAGE (STAY ON CURRENT TOPIC): {curr_spec['phase_title']}\n"
                     f"TARGET CONCEPTS: {curr_spec['concept_guidance']}\n"
-                    f"{hint_block}\n"
+                    f"{adaptive_instruction}\n"
                     f"{off_topic_note}\n"
                     f"SUGGESTED FOLLOW-UP FOCUS: {last_ev.follow_up_prompt or curr_spec['concept_guidance']}\n"
-                    "Keep your response under 45 words total, acknowledge concisely (no false flattery), give a brief nudge, and ask ONE crisp follow-up question."
+                    "Keep your response under 45 words total, acknowledge accurately (no false praise), and ask ONE crisp follow-up on the active topic."
                 )
 
-                msg_content = await _stream_llm_response(
-                    transcript_messages, websocket, probe_prompt, provider=provider, tts_queue=persistent_tts_queue
-                )
+                try:
+                    msg_content = await _stream_llm_response(
+                        transcript_messages,
+                        websocket,
+                        probe_prompt,
+                        provider=provider,
+                        tts_queue=persistent_tts_queue,
+                        tts_enabled=session_data["tts_enabled"],
+                        tts_generation=session_data["tts_generation"],
+                    )
+                except Exception as e:
+                    logger.warning(f"Follow-up probe stream failed: {e}")
+                    msg_content = ""
+
+                msg_content = clean_spoken_response(msg_content)
                 if not msg_content:
-                    msg_content = last_ev.follow_up_prompt or "Let's focus directly on the core constraint here — how would you structure the step-by-step approach?"
+                    msg_content = last_ev.follow_up_prompt or (
+                        "Let's focus on the core constraint here — how would you structure the step-by-step approach?"
+                        if wants_hint
+                        else "Could you walk through how that choice holds up under key edge cases or scaling trade-offs?"
+                    )
 
-                session_data["history"].append({
+                probe_frame = {
                     "role": "interviewer",
                     "type": "question",
                     "is_follow_up": True,
@@ -769,85 +1174,95 @@ async def handle_websocket_connection(
                     "question_number": curr_q,
                     "total_questions": total_questions,
                     "phase_title": f"{curr_spec['phase_title']} (Follow-Up)",
-                    "company_principle_alignment": curr_spec["principle"],
                     "requires_code": curr_spec.get("requires_code", False),
-                })
-                await asyncio.to_thread(update_session_state, session_id, chat_history=session_data["history"])
-
-                await _safe_send_json(websocket, {
-                    "role": "interviewer",
-                    "type": "question",
-                    "is_follow_up": True,
-                    "content": msg_content,
-                    "question_number": curr_q,
-                    "total_questions": total_questions,
-                    "phase_title": f"{curr_spec['phase_title']} (Follow-Up)",
-                    "company_principle_alignment": curr_spec["principle"],
-                    "requires_code": curr_spec.get("requires_code", False),
-                })
+                }
+                session_data["history"].append(dict(probe_frame))
+                await asyncio.to_thread(update_session_state, session_id, chat_history=_build_persisted_history(session_data))
+                await _safe_send_json(websocket, probe_frame)
 
             else:
-                # ── Advance to Next Phase with Private Adaptive Guidance ──────
                 next_q = curr_q + 1
                 phase_spec = get_interview_phase_spec(
-                    next_q, total_questions, mode=normalized_mode, topic_focus=topic_focus,
-                    interview_type=effective_interview_type, role=role, company=company, role_level=role_level
+                    next_q,
+                    total_questions,
+                    role=role,
+                    company=company,
+                    q2_topic=session_data.get("q2_topic"),
+                    q3_archetype=session_data.get("q3_archetype"),
+                    avoid_q2=session_data.get("avoid_q2"),
                 )
 
-                adaptive_block = ""
-                if last_ev is not None:
-                    guidance = build_evaluation_guidance(last_ev.weak_areas, last_ev.strong_areas, last_ev.verdict)
-                    if last_ev.verdict == "strong" or last_ev.next_action == "followup":
-                        adaptive_block = build_followup_instruction(guidance)
-                    else:
-                        adaptive_block = guidance
+                adaptive_block = (
+                    build_evaluation_guidance(last_ev.weak_areas, last_ev.strong_areas, last_ev.verdict)
+                    if last_ev is not None else ""
+                )
 
                 turn_prompt = (
                     f"{system_prompt}\n\n"
-                    f"CURRENT INTERVIEW PHASE: Question {next_q} of {total_questions} — {phase_spec['phase_title']}\n"
-                    f"PHASE OBJECTIVE: {phase_spec['phase_goal']}\n"
+                    f"NEXT INTERVIEW TURN ({next_q} of {total_questions} — {phase_spec.get('stage_name', phase_spec['phase_title'])}):\n"
+                    f"OBJECTIVE: {phase_spec['phase_goal']}\n"
                     f"TARGET CONCEPTS: {phase_spec['concept_guidance']}\n"
-                    f"COMPANY CONTEXT ({company}): Ground this question in {phase_spec['company_context']} (assessing '{phase_spec['principle']}').\n"
+                    f"COMPANY CONTEXT ({company}): Ground naturally in {phase_spec['company_context']}.\n"
                     f"{adaptive_block}\n\n"
-                    f"INSTRUCTIONS FOR THIS TURN:\n"
-                    f"1. Give a concise, honest 1-sentence reaction to the candidate's previous answer (no false praise if weak).\n"
-                    f"2. Transition into CURRENT PHASE and ask ONE focused question on: {phase_spec['concept_guidance']}.\n"
-                    f"3. Calibrate complexity cleanly for a {role_level} candidate.\n"
-                    f"4. Keep the total spoken turn under 45-60 words."
+                    "INSTRUCTIONS FOR THIS TURN:\n"
+                    "1. Give a concise, encouraging 1-sentence reaction bridging from the candidate's previous answer (honest if weak).\n"
+                    f"2. Ask ONE clear question on: {phase_spec['concept_guidance']}.\n"
+                    "3. Keep difficulty approachable for a fresher candidate — focus on conceptual understanding, never trick questions.\n"
+                    "4. Keep the total spoken turn under 40-55 words."
                 )
 
-                msg_content = await _stream_llm_response(
-                    transcript_messages, websocket, turn_prompt, provider=provider, tts_queue=persistent_tts_queue
-                )
+                problem_card = None
+                try:
+                    if phase_spec.get("requires_brief_card"):
+                        msg_content, problem_card = await _generate_challenge_brief_turn(
+                            websocket=websocket,
+                            transcript_messages=transcript_messages,
+                            role=role,
+                            company=company,
+                            phase_spec=phase_spec,
+                            provider=provider,
+                            profile=session_data["profile"],
+                            tts_queue=persistent_tts_queue,
+                            tts_enabled=session_data["tts_enabled"],
+                            tts_generation=session_data["tts_generation"],
+                            fallback_system_prompt=system_prompt,
+                            fallback_turn_prompt=turn_prompt,
+                            avoid_titles=session_data.get("avoid_q3"),
+                        )
+                    else:
+                        msg_content = await _stream_llm_response(
+                            transcript_messages,
+                            websocket,
+                            turn_prompt,
+                            provider=provider,
+                            tts_queue=persistent_tts_queue,
+                            tts_enabled=session_data["tts_enabled"],
+                            tts_generation=session_data["tts_generation"],
+                        )
+                except Exception as e:
+                    logger.warning(f"Turn {next_q} stream failed: {e}")
+                    msg_content = ""
 
-                ok_turn, _reasons = validate_clean_spoken_turn(msg_content or "")
-                if not msg_content or (not ok_turn and len((msg_content or "").strip()) < 10):
-                    msg_content = f"Moving forward to round {next_q}: in the context of {company}'s systems, how would you address {phase_spec['concept_guidance']}?"
+                msg_content = clean_spoken_response(msg_content)
+                ok_turn, _reasons = validate_clean_spoken_turn(msg_content)
+                if not msg_content or (not ok_turn and len(msg_content.strip()) < 10):
+                    msg_content = f"Moving to our next topic: in the context of {company}'s engineering systems, how would you approach {phase_spec['concept_guidance']}?"
 
-                session_data["history"].append({
+                next_frame = {
                     "role": "interviewer",
                     "type": "question",
                     "content": msg_content,
                     "question_number": next_q,
                     "total_questions": total_questions,
                     "phase_title": phase_spec["phase_title"],
-                    "company_principle_alignment": phase_spec["principle"],
                     "requires_code": phase_spec.get("requires_code", False),
-                })
+                    "problem_card": problem_card,
+                }
+                session_data["history"].append(dict(next_frame))
                 session_data["question_count"] = next_q
 
-                await asyncio.to_thread(update_session_state, session_id, chat_history=session_data["history"])
-
-                await _safe_send_json(websocket, {
-                    "role": "interviewer",
-                    "type": "question",
-                    "content": msg_content,
-                    "question_number": next_q,
-                    "total_questions": total_questions,
-                    "phase_title": phase_spec["phase_title"],
-                    "company_principle_alignment": phase_spec["principle"],
-                    "requires_code": phase_spec.get("requires_code", False),
-                })
+                await asyncio.to_thread(update_session_state, session_id, chat_history=_build_persisted_history(session_data))
+                await _safe_send_json(websocket, next_frame)
 
     except (WebSocketDisconnect, RuntimeError):
         logger.info(f"WebSocket client disconnected for session {session_id}")
@@ -855,15 +1270,15 @@ async def handle_websocket_connection(
         logger.error(f"WebSocket error in interview {session_id}: {e}", exc_info=True)
     finally:
         try:
-            if persistent_tts_queue:
-                await persistent_tts_queue.put(None)
-                await asyncio.wait_for(tts_worker_task, timeout=5)
+            session_data["tts_generation"] += 1
+            await persistent_tts_queue.put(None)
+            await asyncio.wait_for(tts_worker_task, timeout=2)
         except Exception:
             if not tts_worker_task.done():
                 tts_worker_task.cancel()
         try:
             if session_data and session_data.get("history"):
-                await asyncio.to_thread(update_session_state, session_id, chat_history=session_data["history"])
+                await asyncio.to_thread(update_session_state, session_id, chat_history=_build_persisted_history(session_data))
         except Exception:
             pass
         if active_session_key in active_sessions:

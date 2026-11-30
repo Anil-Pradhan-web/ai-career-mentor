@@ -56,14 +56,6 @@ class Settings(BaseSettings):
     # ── App ──────────────────────────────────────────────────────────────────
     APP_ENV: str = "development"
     DEBUG: Optional[bool] = None
-
-    # ── Observability & RBAC ──────────────────────────────────────────────────
-    ADMIN_EMAIL: str = "anilpradhan9644@gmail.com"
-    SENTRY_DSN: str = ""
-    SENTRY_TRACES_SAMPLE_RATE: float = 0.2
-    SENTRY_PROFILES_SAMPLE_RATE: float = 0.1
-    PROMETHEUS_METRICS_TOKEN: str = ""
-    ENABLE_OBSERVABILITY: bool = True
     CORS_ORIGINS: Union[list[str], str] = [
         "http://localhost:3000",
         "http://localhost:5173",
@@ -84,7 +76,7 @@ class Settings(BaseSettings):
     DAILY_LIMIT_MARKET: int = 1
 
     # ── Gap Block Days ───────────────────────────────────────────────────────
-    GAP_BLOCK_DAYS_INTERVIEW: int = 7
+    GAP_BLOCK_DAYS_INTERVIEW: int = 5
     GAP_BLOCK_DAYS_ROADMAP: int = 5
     GAP_BLOCK_DAYS_RESUME: int = 5
     GAP_BLOCK_DAYS_LINKEDIN: int = 0

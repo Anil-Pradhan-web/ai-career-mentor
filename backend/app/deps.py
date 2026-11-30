@@ -6,7 +6,6 @@ Exports:
 - get_settings: Cached application settings
 - oauth2_scheme: OAuth2 password bearer token scheme
 - get_current_user: Dependency verifying JWT token and returning current User
-- verify_admin_user: Dependency verifying that the authenticated user is an admin
 """
 
 from fastapi import Depends, HTTPException, status
@@ -46,31 +45,7 @@ def get_current_user(
     if user is None:
         raise credentials_exception
 
-    try:
-        from app.core.observability import track_active_user
-        track_active_user(user.id)
-    except Exception:
-        pass
-
     return user
-
-
-def verify_admin_user(current_user: User = Depends(get_current_user)) -> User:
-    """Verify that current_user has administrator privileges."""
-    import os
-    settings = get_settings()
-    allowed_admins = {
-        admin.strip().lower()
-        for admin in [settings.ADMIN_EMAIL, os.getenv("ADMIN_EMAIL", "")]
-        if admin and admin.strip()
-    }
-    user_email = (current_user.email or "").strip().lower()
-    if not user_email or user_email not in allowed_admins:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: Admin access required",
-        )
-    return current_user
 
 
 __all__ = [
@@ -78,5 +53,4 @@ __all__ = [
     "get_settings",
     "oauth2_scheme",
     "get_current_user",
-    "verify_admin_user",
 ]

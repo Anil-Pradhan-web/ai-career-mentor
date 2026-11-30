@@ -20,12 +20,9 @@ os.environ["APP_ENV"] = "test"
 os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["CORS_ORIGINS"] = '["http://localhost:3000"]'
 os.environ["REDIS_URL"] = ""
-os.environ["SENTRY_DSN"] = ""
 os.environ["SECRET_KEY"] = "test-secret-key-32-chars-long-e2e-testing-key-123"
-os.environ["ADMIN_EMAIL"] = "admin@example.com"
 os.environ["BYPASS_KEY_CHECK"] = "true"
 os.environ["TESTING"] = "true"
-os.environ["ENABLE_OBSERVABILITY"] = "false"
 os.environ["GROQ_API_KEY"] = "mock-groq-key"
 os.environ["GOOGLE_API_KEY"] = "mock-google-key"
 
@@ -56,10 +53,8 @@ from app.core.database import Base, get_db
 from app.models.models import User, Resume, CareerRoadmap, MarketAnalysis, InterviewSession, ActivityLog
 from app.core.config import settings
 
-settings.SENTRY_DSN = ""
 settings.GOOGLE_API_KEY = ""
 settings.GROQ_API_KEY = ""
-settings.ADMIN_EMAIL = "admin@example.com"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -155,28 +150,6 @@ def register_user(client):
             "headers": {"Authorization": f"Bearer {data['access_token']}"},
         }
     return _create_user
-
-
-@pytest.fixture
-def register_admin(client):
-    """Helper fixture to register the admin user."""
-    def _create_admin():
-        admin_email = settings.ADMIN_EMAIL.strip().lower()
-        payload = {"name": "System Admin", "email": admin_email, "password": "AdminPassword123!"}
-        # If user already exists in DB, register might fail with 400, so handle login
-        response = client.post("/auth/register", json=payload)
-        if response.status_code == 400:
-            response = client.post("/auth/login", json={"email": admin_email, "password": payload["password"]})
-        assert response.status_code == 200, f"Admin auth failed: {response.text}"
-        data = response.json()
-        return {
-            "name": "System Admin",
-            "email": admin_email,
-            "access_token": data["access_token"],
-            "refresh_token": data["refresh_token"],
-            "headers": {"Authorization": f"Bearer {data['access_token']}"},
-        }
-    return _create_admin
 
 
 @pytest.fixture

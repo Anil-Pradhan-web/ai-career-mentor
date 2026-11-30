@@ -20,11 +20,8 @@ async def websocket_endpoint(
     company_style: str | None = None,
     company_tier: str | None = "other",
     token: str | None = None,
-    type: str = "technical",
     provider: str = Query("groq"),
-    role_level: str = Query("fresher"),
-    mode: str = Query("full_mock"),
-    topic_focus: str = Query(""),
+    tts_enabled: bool = Query(True),
 ):
     """Establishes the WebSocket connection and delegates execution to core service."""
     await service.handle_websocket_connection(
@@ -35,11 +32,8 @@ async def websocket_endpoint(
         company_style=company_style,
         company_tier=company_tier,
         token=token,
-        type=type,
         provider=provider,
-        role_level=role_level,
-        mode=mode,
-        topic_focus=topic_focus,
+        tts_enabled=tts_enabled,
     )
 
 

@@ -34,7 +34,7 @@ class TestHealthAndDiagnostics:
         assert response.json() == {"pong": True}
 
     def test_health_check_payload_structure(self, client):
-        """GET /health verifies database, redis fallback, llm configuration, and sentry status."""
+        """GET /health verifies database, redis fallback, and llm configuration."""
         response = client.get("/health")
         assert response.status_code == 200
         data = response.json()
@@ -46,7 +46,6 @@ class TestHealthAndDiagnostics:
         assert "latency_ms" in data["database"]
         assert "cache_redis" in data
         assert "llm_service" in data
-        assert "sentry" in data
         assert "timestamp" in data
 
 

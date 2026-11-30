@@ -38,7 +38,7 @@ class TestSettings:
         assert settings.DAILY_LIMIT_ROADMAP == 1
         assert settings.DAILY_LIMIT_LINKEDIN == 1
         assert settings.DAILY_LIMIT_MARKET == 1
-        assert settings.GAP_BLOCK_DAYS_INTERVIEW == 7
+        assert settings.GAP_BLOCK_DAYS_INTERVIEW == 5
         assert settings.GAP_BLOCK_DAYS_ROADMAP == 5
         assert settings.GAP_BLOCK_DAYS_RESUME == 5
         assert settings.GAP_BLOCK_DAYS_LINKEDIN == 0
@@ -138,9 +138,7 @@ class TestDatabaseAndImports:
 
     def test_no_raw_ddl_on_import(self):
         import app.core.database as db_mod
-        import app.core.observability as obs_mod
         assert not hasattr(db_mod, "run_db_migrations")
-        assert not hasattr(obs_mod, "verify_analytics_columns")
 
 
 # ==============================================================================
@@ -229,7 +227,7 @@ class TestCacheAndRateLimitFallback:
                     "market": 1,
                 }
                 assert rate_limit_module.GAP_BLOCK_DAYS == {
-                    "interview": 7,
+                    "interview": 5,
                     "roadmap": 5,
                     "resume": 5,
                 }
@@ -247,15 +245,15 @@ class TestCacheAndRateLimitFallback:
                     assert exc.value.status_code == 429
                     assert "5 days" in exc.value.detail
 
-                # Interview: 1 run -> 7-day cooldown block
+                # Interview: 1 run -> 5-day cooldown block
                 rate_limit_module.increment_usage(user_id, "interview")
                 assert rate_limit_module.is_gap_blocked(user_id, "interview") is True
                 rem_iv = rate_limit_module.get_gap_block_remaining_seconds(user_id, "interview")
-                assert rem_iv is not None and rem_iv > 6 * 86400
+                assert rem_iv is not None and rem_iv > 4 * 86400
                 with pytest.raises(HTTPException) as exc_iv:
                     rate_limit_module.check_daily_limit(user_id, "interview")
                 assert exc_iv.value.status_code == 429
-                assert "7 days" in exc_iv.value.detail
+                assert "5 days" in exc_iv.value.detail
 
                 # Market & LinkedIn: 1 run/day only (no multi-day gap block)
                 for feature in ("market", "linkedin"):
@@ -283,30 +281,14 @@ class TestCacheAndRateLimitFallback:
 # ==============================================================================
 class TestSharedDependencies:
     def test_canonical_deps_exports(self):
-        for name in ["get_db", "get_settings", "oauth2_scheme", "get_current_user", "verify_admin_user"]:
+        for name in ["get_db", "get_settings", "oauth2_scheme", "get_current_user"]:
             assert hasattr(canonical_deps, name)
             assert getattr(canonical_deps, name) is not None
 
     def test_api_deps_backwards_compatibility(self):
-        for name in ["get_db", "get_settings", "oauth2_scheme", "get_current_user", "verify_admin_user"]:
+        for name in ["get_db", "get_settings", "oauth2_scheme", "get_current_user"]:
             assert hasattr(api_deps, name)
             assert getattr(api_deps, name) is getattr(canonical_deps, name)
-
-    def test_verify_admin_user_success_and_forbidden(self):
-        admin_user = MagicMock()
-        admin_user.email = canonical_deps.get_settings().ADMIN_EMAIL
-
-        non_admin_user = MagicMock()
-        non_admin_user.email = "stranger@example.com"
-
-        # Admin user succeeds
-        verified = canonical_deps.verify_admin_user(admin_user)
-        assert verified is admin_user
-
-        # Non-admin user raises 403 Forbidden
-        with pytest.raises(HTTPException) as exc_info:
-            canonical_deps.verify_admin_user(non_admin_user)
-        assert exc_info.value.status_code == 403
 
 
 # ==============================================================================

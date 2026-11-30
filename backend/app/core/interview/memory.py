@@ -50,9 +50,6 @@ def update_candidate_profile(
         weak_incoming = ev.weak_areas
 
     strong_incoming = ev.strong_areas
-    if ev.verdict == "strong" and ev.score >= 75:
-        # Credit an unanswered strong signal: record the phase implicitly
-        strong_incoming = strong_incoming
 
     comm = round(current.communication_score * (1 - _COMM_EMA_ALPHA) + ev.score * _COMM_EMA_ALPHA, 1)
     comm = max(0.0, min(100.0, comm))

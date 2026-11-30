@@ -1,27 +1,45 @@
 import asyncio
+import json
 import re
 import time
+import httpx
 from loguru import logger
 from starlette.websockets import WebSocket, WebSocketState
 from openai import AsyncOpenAI
 
 from app.core.config import settings
-from app.core.voice.voice_engine import generate_audio_base64
-from app.core.observability import track_llm_call
 from app.core.llm_config import LLMConfigManager, parse_model_candidates
 
 
-def _get_openai_client(provider: str = "groq"):
-    """Get an OpenAI-compatible client for Google Gemini or GROQ."""
+_openai_clients: dict[tuple[str, str, str], AsyncOpenAI] = {}
+
+
+def _provider_has_key(provider: str = "groq") -> bool:
     if provider in ("google", "gemini"):
-        return AsyncOpenAI(
-            api_key=settings.GOOGLE_API_KEY,
-            base_url=settings.GOOGLE_BASE_URL,
+        return bool((settings.GOOGLE_API_KEY or "").strip())
+    return bool((settings.GROQ_API_KEY or "").strip())
+
+
+def _get_openai_client(provider: str = "groq") -> AsyncOpenAI:
+    """Get a pooled AsyncOpenAI client for Google Gemini or GROQ."""
+    norm = "google" if provider in ("google", "gemini") else "groq"
+    if norm == "google":
+        api_key = settings.GOOGLE_API_KEY
+        base_url = settings.GOOGLE_BASE_URL
+    else:
+        api_key = settings.GROQ_API_KEY
+        base_url = "https://api.groq.com/openai/v1"
+
+    cache_key = (norm, api_key, base_url)
+    client = _openai_clients.get(cache_key)
+    if client is None:
+        client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=httpx.Timeout(45.0, connect=8.0),
         )
-    return AsyncOpenAI(
-        api_key=settings.GROQ_API_KEY,
-        base_url="https://api.groq.com/openai/v1",
-    )
+        _openai_clients[cache_key] = client
+    return client
 
 
 # ── Provider rate-limit cooldowns (per-process, module-level) ────────────────
@@ -40,25 +58,65 @@ def _apply_provider_cooldown(provider: str, seconds: float = 25.0) -> None:
 
 def _extract_rate_limit_wait_secs(exc: Exception) -> float:
     """Parse the provider's 'try again in Xs' hint from a 429 response."""
-    import re
     msg = str(exc)
-    if "429" not in msg and "rate" not in msg.lower():
+    if not _is_rate_limit_error(exc):
         return 0.0
     match = re.search(r"try again in\s*([0-9.]+)\s*s", msg)
     if match:
         return min(float(match.group(1)) + 0.5, 30.0)
-    return 15.0 if "429" in msg else 0.0
+    return 15.0
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    """True only for genuine HTTP 429 / rate-limit errors (avoids matching words like 'generate')."""
+    msg_lower = str(exc).lower()
+    return any(
+        tok in msg_lower
+        for tok in ("429", "rate limit", "rate_limit", "too many requests", "tokens per minute", "requests per minute")
+    )
+
+
+def _is_retryable_model_error(exc: Exception) -> bool:
+    """True when an LLM error warrants trying the next configured candidate model."""
+    if isinstance(exc, (json.JSONDecodeError, ValueError, asyncio.TimeoutError)):
+        return True
+    if _is_rate_limit_error(exc):
+        return True
+    msg_lower = str(exc).lower()
+    return any(
+        tok in msg_lower
+        for tok in (
+            "404",
+            "model_not_found",
+            "unavailable for free",
+            "json_validate_failed",
+            "max completion tokens",
+            "max_tokens",
+            "timed out",
+            "timeout",
+        )
+    )
+
+
+def _extra_body_for_model(provider_name: str, model_name: str) -> dict | None:
+    """Cap internal reasoning overhead on Groq GPT-OSS reasoning models for crisp turn latency."""
+    if provider_name == "groq" and "gpt-oss" in (model_name or "").lower():
+        return {"reasoning_effort": "low"}
+    return None
 
 
 def _select_fallback_chain(provider: str, config_fallback: list[str]) -> list[str]:
-    """Order a provider-first fallback chain, skipping providers under cooldown."""
+    """Order a provider-first chain, filtering unconfigured keys and skipping providers under cooldown."""
     if provider and provider not in config_fallback:
         chain = [provider] + config_fallback
     elif provider:
         chain = [provider] + [p for p in config_fallback if p != provider]
     else:
         chain = config_fallback
-    return [p for p in chain if not _is_under_cooldown(p)] or chain
+    configured = [p for p in chain if _provider_has_key(p)]
+    if not configured:
+        return []
+    return [p for p in configured if not _is_under_cooldown(p)] or configured
 
 
 def _models_for_provider(provider_name: str, agent_name: str = "interview") -> list[str]:
@@ -82,57 +140,62 @@ async def _safe_send_json_local(ws: WebSocket, payload: dict) -> bool:
         return False
 
 
-async def _stream_llm_response(messages: list[dict], ws: WebSocket, system_prompt: str, provider: str = "groq", tts_queue: asyncio.Queue | None = None) -> str:
+async def _stream_llm_response(
+    messages: list[dict],
+    ws: WebSocket,
+    system_prompt: str,
+    provider: str = "groq",
+    tts_queue: asyncio.Queue | None = None,
+    tts_enabled: bool = True,
+    tts_generation: int = 0,
+) -> str:
     """
     Stream LLM response word-by-word over WebSocket for real-time feel.
-    INCREMENTAL TTS: Buffers sentences and streams audio concurrently.
-    
-    Uses LLMConfigManager for per-agent provider/model selection.
-    Uses AsyncOpenAI client to avoid blocking the event loop.
+    Enqueues sentences into persistent TTS worker when `tts_enabled` is True without
+    blocking turn completion or question delivery.
     """
-    # ── Get interview agent config from centralized manager ──
     interview_config = LLMConfigManager.get_agent_config("interview")
-    config_fallback = interview_config["fallback_chain"]
-    
-    # Prioritize the passed provider parameter if provided
-    if provider and provider not in config_fallback:
-        fallback_chain = [provider] + config_fallback
-    elif provider:
-        fallback_chain = [provider] + [p for p in config_fallback if p != provider]
-    else:
-        fallback_chain = config_fallback
-    
+    fallback_chain = _select_fallback_chain(provider, interview_config["fallback_chain"])
+
+    if not fallback_chain:
+        raise RuntimeError("No LLM provider API keys configured.")
+
     stream = None
     last_err = None
     active_provider = None
-    start_time = 0.0
 
     for provider_name in fallback_chain:
         client = _get_openai_client(provider_name)
         full_msgs = [{"role": "system", "content": system_prompt}] + messages
+        provider_err = None
         for model_name in _models_for_provider(provider_name, "interview"):
             try:
-                start_time = time.time()
-                # Use async client — does NOT block the event loop
-                stream = await client.chat.completions.create(
-                    model=model_name,
-                    messages=full_msgs,
-                    temperature=LLMConfigManager.get_temperature_for_agent("interview"),
-                    max_tokens=800,
-                    stream=True,
-                )
+                req_kwargs: dict = {
+                    "model": model_name,
+                    "messages": full_msgs,
+                    "temperature": interview_config["temperature"],
+                    "max_tokens": 800,
+                    "stream": True,
+                }
+                extra_body = _extra_body_for_model(provider_name, model_name)
+                if extra_body:
+                    req_kwargs["extra_body"] = extra_body
+                stream = await client.chat.completions.create(**req_kwargs)
                 active_provider = provider_name
                 logger.info(f"Interview stream initiated with provider={active_provider}, model={model_name}")
                 break
             except Exception as e:
                 logger.warning(f"Interview stream failed for provider {provider_name} ({model_name}): {e}")
                 last_err = e
-                msg_lower = str(e).lower()
-                if any(tok in msg_lower for tok in ("404", "model_not_found", "unavailable for free", "429", "rate")):
+                provider_err = e
+                if _is_retryable_model_error(e):
                     continue
                 break
         if stream is not None:
             break
+        if provider_err and _is_rate_limit_error(provider_err):
+            wait = _extract_rate_limit_wait_secs(provider_err) or 15.0
+            _apply_provider_cooldown(provider_name, wait)
 
     if stream is None:
         logger.error(f"All providers failed to stream LLM response. Last error: {last_err}")
@@ -140,128 +203,59 @@ async def _stream_llm_response(messages: list[dict], ws: WebSocket, system_promp
             raise last_err
         raise RuntimeError("All providers failed to stream LLM response.")
 
-
     full_response = ""
     chunk_buffer = ""
     sentence_buffer = ""
-    tts_paragraph_buffer = ""  # Accumulate multiple sentences for smoother TTS
+    tts_paragraph_buffer = ""
     tts_sentence_count = 0
-    TTS_BATCH_SENTENCES = 2    # Batch 2 sentences per TTS call for faster audio delivery
-    TTS_BATCH_MIN_CHARS = 80   # Or flush when buffer exceeds this
+    TTS_BATCH_SENTENCES = 4
+    TTS_BATCH_MIN_CHARS = 240
     CHUNK_SIZE = 8
 
-    # Use external persistent queue if provided, otherwise create local one
-    own_queue = tts_queue is None
-    if own_queue:
-        tts_queue = asyncio.Queue()
-    
-    # Only create workers if we own the queue (backward compat)
-    worker_tasks = []
-    if own_queue:
-        async def _local_tts_worker():
-            while True:
-                try:
-                    paragraph = await asyncio.wait_for(tts_queue.get(), timeout=120)
-                except asyncio.TimeoutError:
+    async def _enqueue_tts(text: str) -> None:
+        if not tts_enabled or tts_queue is None or not text.strip():
+            return
+        await tts_queue.put((tts_generation, text.strip()))
+
+    async for chunk in stream:
+        if not chunk.choices:
+            continue
+        delta = chunk.choices[0].delta
+        if delta.content:
+            full_response += delta.content
+            chunk_buffer += delta.content
+            sentence_buffer += delta.content
+
+            words = chunk_buffer.split(" ")
+            if len(words) >= CHUNK_SIZE:
+                text_to_send = " ".join(words[:CHUNK_SIZE])
+                if not await _safe_send_json_local(ws, {"role": "interviewer_stream", "content": text_to_send, "fragment": text_to_send}):
                     break
-                if paragraph is None:
-                    tts_queue.task_done()
-                    break
-                if paragraph.strip():
-                    try:
-                        audio_result = await generate_audio_base64(paragraph)
-                        if audio_result and audio_result.get("audio"):
-                            await _safe_send_json_local(ws, {
-                                "role": "interviewer", 
-                                "audio": audio_result["audio"], 
-                                "fragment": True
-                            })
-                    except Exception as e:
-                        logger.error(f"Incremental TTS failed: {e}")
-                tts_queue.task_done()
-        worker_tasks = [asyncio.create_task(_local_tts_worker())]
+                chunk_buffer = " ".join(words[CHUNK_SIZE:])
 
-    try:
-        # Async iteration — does NOT block the event loop
-        async for chunk in stream:
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            if delta.content:
-                full_response += delta.content
-                chunk_buffer += delta.content
-                sentence_buffer += delta.content
+            if tts_enabled and any(p in sentence_buffer for p in (". ", "? ", "! ", "\n")):
+                match = re.search(r"([.?!]\s+|\n+)", sentence_buffer)
+                if match:
+                    idx = match.end()
+                    sentence = sentence_buffer[:idx].strip()
+                    sentence_buffer = sentence_buffer[idx:]
+                    if len(sentence) > 2:
+                        tts_paragraph_buffer += " " + sentence if tts_paragraph_buffer else sentence
+                        tts_sentence_count += 1
 
-                # Stream text in word chunks
-                words = chunk_buffer.split(" ")
-                if len(words) >= CHUNK_SIZE:
-                    text_to_send = " ".join(words[:CHUNK_SIZE])
-                    if not await _safe_send_json_local(ws, {"role": "interviewer_stream", "content": text_to_send, "fragment": text_to_send}):
-                        break
-                    chunk_buffer = " ".join(words[CHUNK_SIZE:])
-                
-                # Sentence buffering for TTS — accumulate multiple sentences
-                if any(p in sentence_buffer for p in ['. ', '? ', '! ', '\n']):
-                    match = re.search(r'([.?!]\s+|\n+)', sentence_buffer)
-                    if match:
-                        idx = match.end()
-                        sentence = sentence_buffer[:idx].strip()
-                        sentence_buffer = sentence_buffer[idx:]
-                        if len(sentence) > 2:
-                            tts_paragraph_buffer += " " + sentence if tts_paragraph_buffer else sentence
-                            tts_sentence_count += 1
-                        
-                        # Flush TTS batch when enough sentences or chars accumulated
-                        if tts_sentence_count >= TTS_BATCH_SENTENCES or len(tts_paragraph_buffer) >= TTS_BATCH_MIN_CHARS:
-                            await tts_queue.put(tts_paragraph_buffer.strip())
-                            tts_paragraph_buffer = ""
-                            tts_sentence_count = 0
+                    if tts_sentence_count >= TTS_BATCH_SENTENCES or len(tts_paragraph_buffer) >= TTS_BATCH_MIN_CHARS:
+                        await _enqueue_tts(tts_paragraph_buffer)
+                        tts_paragraph_buffer = ""
+                        tts_sentence_count = 0
 
-        # Flush remaining text
-        if chunk_buffer.strip():
-            await _safe_send_json_local(ws, {"role": "interviewer_stream", "content": chunk_buffer, "fragment": chunk_buffer})
-        
-        # Flush remaining sentence buffer into paragraph buffer
+    if chunk_buffer.strip():
+        await _safe_send_json_local(ws, {"role": "interviewer_stream", "content": chunk_buffer, "fragment": chunk_buffer})
+
+    if tts_enabled:
         if sentence_buffer.strip():
             tts_paragraph_buffer += " " + sentence_buffer.strip() if tts_paragraph_buffer else sentence_buffer.strip()
-        
-        # Flush remaining paragraph buffer
         if tts_paragraph_buffer.strip():
-            await tts_queue.put(tts_paragraph_buffer.strip())
-
-        # Wait for ALL queued TTS work to finish before returning
-        if own_queue:
-            # For local queue: wait for items, then stop workers
-            await tts_queue.join()
-            for _ in worker_tasks:
-                try:
-                    await tts_queue.put(None)
-                except Exception:
-                    pass
-            try:
-                await asyncio.wait_for(asyncio.gather(*worker_tasks), timeout=120)
-            except (asyncio.TimeoutError, Exception):
-                for task in worker_tasks:
-                    if not task.done():
-                        task.cancel()
-        else:
-            # For external persistent queue: just wait for our items to be processed
-            # Don't stop the worker — it's shared across messages
-            await tts_queue.join()
-    finally:
-        # If local queue, ensure workers are cleaned up (should already be done above)
-        pass
-
-    # Track metrics
-    if active_provider and start_time > 0:
-        latency = time.time() - start_time
-        input_chars = len(system_prompt) + sum(len(msg.get("content", "")) for msg in messages)
-        input_tokens = max(1, input_chars // 4)
-        output_tokens = max(1, len(full_response) // 4)
-        try:
-            track_llm_call(active_provider, latency, input_tokens, output_tokens)
-        except Exception as e:
-            logger.warning(f"Failed to track LLM call: {e}")
+            await _enqueue_tts(tts_paragraph_buffer)
 
     return full_response.strip()
 
@@ -271,212 +265,69 @@ async def _generate_json_non_stream(
     system_prompt: str,
     agent_name: str = "interview_evaluator",
     provider: str = "groq",
-    max_tokens: int = 512,
+    max_tokens: int = 1024,
+    timeout: float = 28.0,
 ) -> dict | None:
     """
-    Provider-fallback, non-streaming JSON call for evaluator/feedback.
+    Provider-fallback, non-streaming JSON call for evaluator/feedback/briefs.
 
     Returns a parsed dict on success, None when all providers fail. Applies
     per-provider rate-limit cooldowns so follow-up calls bypass the exhausted
     provider.
     """
     agent_config = LLMConfigManager.get_agent_config(agent_name)
-    config_fallback = agent_config["fallback_chain"]
+    chain = _select_fallback_chain(provider, agent_config["fallback_chain"])
 
-    if provider and provider not in config_fallback:
-        chain = [provider] + config_fallback
-    elif provider:
-        chain = [provider] + [p for p in config_fallback if p != provider]
-    else:
-        chain = config_fallback
+    if not chain:
+        return None
 
     last_err: Exception | None = None
 
     for provider_name in chain:
-        if _is_under_cooldown(provider_name):
-            continue
         client = _get_openai_client(provider_name)
+        provider_err = None
         for model_name in _models_for_provider(provider_name, agent_name):
             try:
-                start_time = time.time()
-                resp = await client.chat.completions.create(
-                    model=model_name,
-                    messages=[{"role": "system", "content": system_prompt}] + messages,
-                    response_format={"type": "json_object"},
-                    temperature=config_fallback[0] and agent_config["temperature"] or 0.2,
-                    max_tokens=max_tokens,
+                req_kwargs: dict = {
+                    "model": model_name,
+                    "messages": [{"role": "system", "content": system_prompt}] + messages,
+                    "response_format": {"type": "json_object"},
+                    "temperature": agent_config["temperature"] if agent_config else 0.2,
+                    "max_tokens": max_tokens,
+                }
+                extra_body = _extra_body_for_model(provider_name, model_name)
+                if extra_body:
+                    req_kwargs["extra_body"] = extra_body
+                resp = await asyncio.wait_for(
+                    client.chat.completions.create(**req_kwargs),
+                    timeout=timeout,
                 )
                 content = (resp.choices[0].message.content or "").strip()
-                latency = time.time() - start_time
-                input_chars = len(system_prompt) + sum(len(m.get("content", "")) for m in messages)
-                input_tokens = max(1, input_chars // 4)
-                output_tokens = max(1, len(content) // 4)
-                try:
-                    track_llm_call(provider_name, latency, input_tokens, output_tokens)
-                except Exception as e:
-                    logger.warning(f"Failed to track generate_json call: {e}")
 
                 if not content:
                     raise ValueError("JSON generator returned empty content")
 
-                import json
                 text = content.strip()
-                import re as _re2
-                m = _re2.search(r"```(?:json)?\s*(.*?)\s*```", text, _re2.DOTALL)
+                m = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
                 if m:
                     text = m.group(1).strip()
                 start_t, end_t = text.find("{"), text.rfind("}")
                 if start_t != -1 and end_t > start_t:
                     text = text[start_t : end_t + 1]
-                parsed = json.loads(text)
-                return parsed
+                return json.loads(text)
             except Exception as e:
-                msg_lower = str(e).lower()
-                logger.warning(f"[interview] generate_json failed {provider_name} ({model_name}): {e}")
+                err_detail = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+                logger.warning(f"[interview] generate_json failed {provider_name} ({model_name}): {err_detail}")
                 last_err = e
-                if any(tok in msg_lower for tok in ("404", "model_not_found", "unavailable for free", "429", "rate")):
+                provider_err = e
+                if _is_retryable_model_error(e):
                     continue
                 break
 
-        if last_err:
-            msg_lower = str(last_err).lower()
-            if "429" in msg_lower or "rate" in msg_lower:
-                wait = _extract_rate_limit_wait_secs(last_err) or 15.0
-                _apply_provider_cooldown(provider_name, wait)
+        if provider_err and _is_rate_limit_error(provider_err):
+            wait = _extract_rate_limit_wait_secs(provider_err) or 15.0
+            _apply_provider_cooldown(provider_name, wait)
 
     if last_err:
         logger.error(f"[interview] All providers failed for JSON generator: {last_err}")
     return None
-
-
-async def _generate_interview_text_non_stream(messages: list[dict], system_prompt: str, provider: str = "groq", max_tokens: int = 300) -> str:
-    """
-    Non-streaming interviewer generation — used for regeneration after guardrail
-    rejection. Nothing is pushed to the websocket here, so a bad first draft can
-    be replaced before the client ever sees the final frame.
-    """
-    interview_config = LLMConfigManager.get_agent_config("interview")
-    config_fallback = interview_config["fallback_chain"]
-
-    if provider and provider not in config_fallback:
-        fallback_chain = [provider] + config_fallback
-    elif provider:
-        fallback_chain = [provider] + [p for p in config_fallback if p != provider]
-    else:
-        fallback_chain = config_fallback
-
-    last_err = None
-    active_provider = None
-    start_time = time.time()
-
-    for provider_name in fallback_chain:
-        if _is_under_cooldown(provider_name):
-            continue
-        client = _get_openai_client(provider_name)
-        full_msgs = [{"role": "system", "content": system_prompt}] + messages
-        for model_name in _models_for_provider(provider_name, "interview"):
-            try:
-                resp = await client.chat.completions.create(
-                    model=model_name,
-                    messages=full_msgs,
-                    temperature=interview_config["temperature"],
-                    max_tokens=max_tokens,
-                )
-                content = (resp.choices[0].message.content or "").strip()
-                active_provider = provider_name
-                if content:
-                    latency = time.time() - start_time
-                    input_tokens = max(1, (len(system_prompt) + sum(len(m.get("content", "")) for m in messages)) // 4)
-                    output_tokens = max(1, len(content) // 4)
-                    try:
-                        track_llm_call(active_provider, latency, input_tokens, output_tokens)
-                    except Exception as e:
-                        logger.warning(f"Failed to track non-stream interview call: {e}")
-                    return content
-
-                last_err = ValueError("Empty regeneration content")
-            except Exception as e:
-                msg_lower = str(e).lower()
-                logger.warning(f"[interview] Non-stream interview failed for {provider_name} ({model_name}): {e}")
-                last_err = e
-                if any(tok in msg_lower for tok in ("404", "model_not_found", "unavailable for free", "429", "rate")):
-                    continue
-                break
-
-        if last_err:
-            msg_lower = str(last_err).lower()
-            if "429" in msg_lower or "rate" in msg_lower:
-                wait = _extract_rate_limit_wait_secs(last_err) or 15.0
-                _apply_provider_cooldown(provider_name, wait)
-
-    if last_err:
-        raise last_err
-    raise RuntimeError("All providers failed to regenerate interviewer text.")
-
-
-async def _generate_feedback_non_stream(messages: list[dict], system_prompt: str, provider: str = "groq") -> str:
-    """
-    Generate feedback non-streamingly to avoid showing streaming text on the client
-    or generating audio synthesis for the detailed report.
-    """
-    interview_config = LLMConfigManager.get_agent_config("interview_feedback")
-    config_fallback = interview_config["fallback_chain"]
-    
-    if provider and provider not in config_fallback:
-        fallback_chain = [provider] + config_fallback
-    elif provider:
-        fallback_chain = [provider] + [p for p in config_fallback if p != provider]
-    else:
-        fallback_chain = config_fallback
-
-    last_err = None
-    active_provider = None
-    start_time = time.time()
-    feedback_content = ""
-
-    for provider_name in fallback_chain:
-        models_to_try = _models_for_provider(provider_name, "interview_feedback")
-
-        for model_name in models_to_try:
-            try:
-                client = _get_openai_client(provider_name)
-                full_msgs = [{"role": "system", "content": system_prompt}] + messages
-                
-                resp = await client.chat.completions.create(
-                    model=model_name,
-                    messages=full_msgs,
-                    temperature=interview_config["temperature"],
-                    max_tokens=1024,
-                )
-                feedback_content = resp.choices[0].message.content or ""
-                active_provider = provider_name
-                logger.info(f"Feedback successfully generated using provider={provider_name}, model={model_name}")
-                break
-            except Exception as e:
-                logger.warning(f"Feedback generation failed for provider {provider_name} ({model_name}): {e}")
-                last_err = e
-                msg_lower = str(e).lower()
-                if any(tok in msg_lower for tok in ("404", "model_not_found", "unavailable for free", "429", "rate")):
-                    continue
-                break
-        
-        if feedback_content:
-            break
-            
-    if not feedback_content:
-        if last_err:
-            raise last_err
-        raise RuntimeError("All providers failed to generate feedback.")
-
-    # Track metrics
-    if active_provider:
-        latency = time.time() - start_time
-        input_chars = len(system_prompt) + sum(len(msg.get("content", "")) for msg in messages)
-        input_tokens = max(1, input_chars // 4)
-        output_tokens = max(1, len(feedback_content) // 4)
-        try:
-            track_llm_call(active_provider, latency, input_tokens, output_tokens)
-        except Exception as e:
-            logger.warning(f"Failed to track non-stream LLM call: {e}")
-
-    return feedback_content.strip()

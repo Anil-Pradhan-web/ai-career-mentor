@@ -11,7 +11,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from loguru import logger
-from prometheus_fastapi_instrumentator import Instrumentator
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -23,9 +22,7 @@ from app.api.career import router as career_router
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.limiter import limiter
-from app.core.observability import init_sentry, track_error
-from app.deps import get_current_user, verify_admin_user
-from app.modules.admin.router import router as admin_router
+from app.deps import get_current_user
 from app.modules.auth.router import router as auth_router
 from app.modules.interview.router import router as interview_router
 from app.modules.linkedin.router import router as linkedin_router
@@ -69,7 +66,6 @@ def ensure_sqlite_db_ready(database_url: str, db_engine, app_env: str = "develop
 # ── Lifespan (startup/shutdown) ───────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_sentry()
     logger.info("=" * 50)
     logger.info("🚀 AI Career Mentor API starting...")
     logger.info(f"   Groq Model       : {settings.GROQ_MODEL}")
@@ -109,39 +105,8 @@ openapi_tags = [
     {"name": "Interview",            "description": "Mock interview session management."},
     {"name": "LinkedIn",             "description": "LinkedIn profile optimization."},
     {"name": "User",                 "description": "User profile and dashboard stats."},
-    {"name": "Observability",        "description": "Admin metrics and system monitoring."},
     {"name": "Health",               "description": "System health and configuration endpoints."},
 ]
-
-
-def verify_prometheus_access(request: Request, db: Session = Depends(get_db)):
-    """
-    Authorizes Prometheus metric scraping:
-    1. If PROMETHEUS_METRICS_TOKEN is set and matches Bearer or X-Prometheus-Token header, allow.
-    2. Otherwise, requires standard admin JWT authorization.
-    """
-    token_config = settings.PROMETHEUS_METRICS_TOKEN.strip()
-    auth_header = request.headers.get("authorization", "")
-    custom_header = request.headers.get("x-prometheus-token", "")
-
-    if token_config:
-        if auth_header.startswith("Bearer "):
-            bearer = auth_header[7:].strip()
-            if bearer == token_config:
-                return "scraper"
-        if custom_header == token_config:
-            return "scraper"
-
-    if not auth_header.startswith("Bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid Bearer authentication token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    token = auth_header[7:].strip()
-    user = get_current_user(token=token, db=db)
-    return verify_admin_user(user)
 
 
 def create_app() -> FastAPI:
@@ -180,11 +145,6 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def generic_exception_handler(request: Request, exc: Exception):
         logger.error(f"✗ Unhandled Exception at {request.url.path} — {str(exc)}\n{traceback.format_exc()}")
-        track_error(
-            str(exc),
-            traceback.format_exc(),
-            exc_info=exc,
-        )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"detail": "An internal server error occurred. Please try again later."},
@@ -213,11 +173,6 @@ def create_app() -> FastAPI:
             )
         except Exception as exc:
             logger.error(f"✗ {request.url.path} — {str(exc)}\n{traceback.format_exc()}")
-            track_error(
-                str(exc),
-                traceback.format_exc(),
-                exc_info=exc,
-            )
             return JSONResponse(
                 status_code=500,
                 content={"detail": "An internal server error occurred. Please try again later."},
@@ -248,16 +203,6 @@ def create_app() -> FastAPI:
     app.include_router(linkedin_router,  prefix="/linkedin",  tags=["LinkedIn"],             dependencies=protected_dep)
     app.include_router(user_router,      prefix="/user",      tags=["User"],                 dependencies=protected_dep)
     app.include_router(interview_router, prefix="/interview", tags=["Interview"])
-    app.include_router(admin_router,     prefix="/admin",     tags=["Observability"])
-
-    # ── Prometheus Instrumentation ────────────────────────────────────────────
-    if settings.ENABLE_OBSERVABILITY:
-        Instrumentator().instrument(app).expose(
-            app,
-            endpoint="/admin/prometheus-metrics",
-            dependencies=[Depends(verify_prometheus_access)],
-            tags=["Health"],
-        )
 
     # ── Health & Diagnostics ──────────────────────────────────────────────────
     @app.get("/health", tags=["Health"])
@@ -286,7 +231,6 @@ def create_app() -> FastAPI:
             redis_status = "in-memory-fallback"
 
         llm_configured = settings.is_configured
-        sentry_status = "active" if bool(settings.SENTRY_DSN) else "disabled"
 
         is_healthy = db_status == "connected"
         status_text = "ok" if is_healthy else "unhealthy"
@@ -309,10 +253,6 @@ def create_app() -> FastAPI:
                 "configured": llm_configured,
                 "primary_provider": settings.LLM_PROVIDER,
                 "active_model": settings.active_model,
-            },
-            "sentry": {
-                "status": sentry_status,
-                "environment": settings.APP_ENV,
             },
             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }

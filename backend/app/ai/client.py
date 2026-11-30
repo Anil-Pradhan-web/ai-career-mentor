@@ -1,22 +1,10 @@
 import json
-import time
 from typing import Any, AsyncGenerator, Dict, List, Optional
 import httpx
 from loguru import logger
 
 from app.core.config import settings
 from app.ai.circuit_breaker import CircuitBreaker, CircuitBreakerOpenError
-
-try:
-    from app.core.observability import (
-        PROM_LLM_REQUESTS,
-        PROM_FALLBACKS,
-        PROM_LLM_LATENCY,
-    )
-except ImportError:
-    PROM_LLM_REQUESTS = None
-    PROM_FALLBACKS = None
-    PROM_LLM_LATENCY = None
 
 
 class UnifiedLLMClient:
@@ -29,7 +17,6 @@ class UnifiedLLMClient:
       - Persistent httpx.AsyncClient with connection pooling.
       - Circuit breaker protection on both providers.
       - Streaming SSE support.
-      - Prometheus observability metrics integration.
     """
 
     GROQ_BASE_URL = "https://api.groq.com/openai/v1/chat/completions"
@@ -144,17 +131,10 @@ class UnifiedLLMClient:
                 "Authorization": f"Bearer {self.groq_api_key}",
                 "Content-Type": "application/json",
             }
-            start_time = time.time()
             try:
-                if PROM_LLM_REQUESTS:
-                    PROM_LLM_REQUESTS.labels(provider="groq").inc()
-
                 response = await client.post(self.GROQ_BASE_URL, headers=headers, json=payload)
-                elapsed = time.time() - start_time
 
                 if response.status_code == 200:
-                    if PROM_LLM_LATENCY:
-                        PROM_LLM_LATENCY.labels(provider="groq").observe(elapsed)
                     self.groq_breaker.record_success()
                     data = response.json()
                     return data["choices"][0]["message"].get("content") or ""
@@ -176,9 +156,6 @@ class UnifiedLLMClient:
             logger.warning(f"[ai_client] Bypassing Groq ({groq_err}). Directly invoking Google Gemini.")
 
         # Failover to Google Gemini
-        if PROM_FALLBACKS:
-            PROM_FALLBACKS.labels(from_provider="groq", to_provider="google").inc()
-
         if not self.google_api_key:
             raise RuntimeError(
                 f"Groq failed ({groq_err}) and Google API key is not configured for failover."
@@ -200,17 +177,10 @@ class UnifiedLLMClient:
             payload = self._build_google_payload(
                 messages, temperature, max_tokens, response_format, model_override=g_model
             )
-            start_time = time.time()
             try:
-                if PROM_LLM_REQUESTS:
-                    PROM_LLM_REQUESTS.labels(provider="google").inc()
-
                 response = await client.post(self.google_url, headers=headers, json=payload)
-                elapsed = time.time() - start_time
 
                 if response.status_code == 200:
-                    if PROM_LLM_LATENCY:
-                        PROM_LLM_LATENCY.labels(provider="google").observe(elapsed)
                     self.google_breaker.record_success()
                     data = response.json()
                     return data["choices"][0]["message"].get("content") or ""
@@ -261,9 +231,6 @@ class UnifiedLLMClient:
                 "Content-Type": "application/json",
             }
             try:
-                if PROM_LLM_REQUESTS:
-                    PROM_LLM_REQUESTS.labels(provider="groq").inc()
-
                 async with client.stream("POST", self.GROQ_BASE_URL, headers=headers, json=payload) as response:
                     if response.status_code != 200:
                         self.groq_breaker.record_failure()
@@ -313,8 +280,6 @@ class UnifiedLLMClient:
 
         # Failover streaming to Google Gemini
         logger.warning(f"[ai_client] Groq stream failed ({groq_err}). Failing over to Google Gemini stream.")
-        if PROM_FALLBACKS:
-            PROM_FALLBACKS.labels(from_provider="groq", to_provider="google").inc()
 
         if not self.google_api_key or not self.google_breaker.allow_request():
             raise RuntimeError(f"Streaming failed: Groq ({groq_err}) and Google Gemini unavailable.")
@@ -325,9 +290,6 @@ class UnifiedLLMClient:
             "Content-Type": "application/json",
         }
         try:
-            if PROM_LLM_REQUESTS:
-                PROM_LLM_REQUESTS.labels(provider="google").inc()
-
             async with client.stream("POST", self.google_url, headers=headers, json=payload) as response:
                 if response.status_code != 200:
                     self.google_breaker.record_failure()

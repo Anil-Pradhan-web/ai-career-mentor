@@ -54,6 +54,7 @@ export default function DashboardLayout() {
       ? formatDisplayName(user.email.split("@")[0])
       : "User";
 
+  const isInterviewRoute = location.pathname.startsWith("/dashboard/interview");
   const initials = displayName.slice(0, 2).toUpperCase();
 
   return (
@@ -193,7 +194,7 @@ export default function DashboardLayout() {
         </header>
 
         {/* Page Body */}
-        <main className="flex-1 p-6 md:p-8 max-w-7xl w-full mx-auto">
+        <main className={`flex-1 w-full mx-auto ${isInterviewRoute ? "p-3 sm:p-4 md:p-5 max-w-[1600px]" : "p-6 md:p-8 max-w-7xl"}`}>
           <Outlet />
         </main>
       </div>

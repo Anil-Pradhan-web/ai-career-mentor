@@ -1,19 +1,36 @@
 """
-Interview Prompts — Dynamic, context-aware prompt architecture for realistic mock interviews.
-Tailors questions to candidate resume, company domain/culture, role category, seniority, and focused practice mode.
+Interview Prompts — Dynamic, context-aware prompt architecture for realistic fresher mock interviews.
+Tailors questions to candidate resume, company domain/culture, and role category.
 """
+import re
+import secrets
 from typing import Optional
 from app.core.interview.constants import (
+    CODING_PROBLEM_ARCHETYPES,
     COMPANY_CULTURAL_PRINCIPLES,
     COMPANY_PROFILE_BY_NAME,
+    CORE_CS_QUESTION_TOPICS,
     ROLE_CATEGORY_CONFIG,
     get_role_category,
 )
 
+_CTRL_CHARS_RE = re.compile(r"[\r\n\t\x00-\x1f\x7f]+")
+
+
+def sanitize_prompt_input(value: Optional[str], max_len: int = 80, default: str = "") -> str:
+    """Strip newlines/control chars and cap length to prevent query-param prompt injection."""
+    if not value or not isinstance(value, str):
+        return default
+    cleaned = _CTRL_CHARS_RE.sub(" ", value)
+    cleaned = " ".join(cleaned.split()).strip()
+    if not cleaned:
+        return default
+    return cleaned[:max_len]
+
 
 def get_company_domain_context(company: str, company_tier: str = "other", role: str = "Software Engineer") -> str:
     """Returns company-specific engineering domain, architecture profile, and standards."""
-    c_clean = (company or "").strip()
+    c_clean = sanitize_prompt_input(company, max_len=80, default="Company")
     profile = COMPANY_PROFILE_BY_NAME.get(c_clean.lower())
     if profile:
         domain = profile.get("domain", "")
@@ -46,329 +63,169 @@ def get_company_domain_context(company: str, company_tier: str = "other", role: 
     )
 
 
-def _domain_challenge_guidance(category: str, company: str) -> dict[str, str]:
-    """Role-category tailored technical guidance for applied coding, fundamentals, and design."""
-    mapping = {
-        "data_ai": {
-            "fundamentals": "bias-variance trade-offs, SQL window functions, vector indexing, loss functions, or evaluation metrics",
-            "applied": f"a data/ML modeling or complex SQL aggregation problem grounded in {company}'s data domain",
-            "applied_focus": "data preprocessing, leakage prevention, vectorized/SQL efficiency, and evaluation metric selection",
-            "lld": "feature pipeline schema, data validation contracts, and modular model training/inference interfaces",
-            "hld": "end-to-end ML feature store, batch/real-time inference serving, and drift monitoring at scale",
-            "resiliency": "training-serving skew, noisy/corrupt upstream feeds, or p99 inference latency degradation",
-        },
-        "infra_cloud": {
-            "fundamentals": "Linux processes/namespaces, TCP/DNS resolution, container networking, and TLS handshakes",
-            "applied": f"an infrastructure automation, CI/CD deployment, or troubleshooting scenario for {company}",
-            "applied_focus": "idempotent IaC orchestration, zero-downtime rollouts, and health probe thresholds",
-            "lld": "service deployment manifests, ingress rate limiting, secret rotation, and probe specifications",
-            "hld": "multi-region active-active architecture, autoscaling policies, failover routing, and RTO/RPO trade-offs",
-            "resiliency": "cascading node eviction, split-brain cluster state, or region-wide traffic spike mitigation",
-        },
-        "security": {
-            "fundamentals": "OAuth2/OIDC flows, cryptographic primitives, OWASP Top 10 defenses, and least-privilege IAM",
-            "applied": f"a vulnerability triage, auth bypass fix, or secure code review scenario relevant to {company}",
-            "applied_focus": "input validation boundaries, safe session management, and defense-in-depth mitigations",
-            "lld": "secure token validation middleware, key rotation schemas, and multi-tenant authorization checks",
-            "hld": "Zero Trust perimeter, mTLS service mesh, SIEM telemetry ingestion, and DDoS rate limiting",
-            "resiliency": "compromised secret containment, credential stuffing mitigation, and incident forensics isolation",
-        },
-        "product_design": {
-            "fundamentals": "North Star metric decomposition, funnel conversion diagnostics, and UX accessibility principles",
-            "applied": f"a product execution or feature prioritization trade-off scenario for {company}",
-            "applied_focus": "user segmentation, success/guardrail metrics, and RICE/impact trade-off reasoning",
-            "lld": "user workflow states, edge-case error UX, and API/UX contract alignment",
-            "hld": "end-to-end experimentation (A/B test) framework, telemetry instrumentation, and growth loop design",
-            "resiliency": "feature launch metric regression triage, rollback criteria, and conflicting stakeholder constraints",
-        },
-        "gaming": {
-            "fundamentals": "frame-rate budgets, memory pooling/GC pauses, vector math, and spatial collision structures",
-            "applied": f"a real-time game mechanics, spatial query, or rendering loop challenge for {company}",
-            "applied_focus": "deterministic tick updates, memory-cache locality, and algorithmic frame-budget safety",
-            "lld": "Entity-Component-System (ECS) contracts, player state machines, and asset lifecycle cleanup",
-            "hld": "authoritative multiplayer game servers, client prediction/lag compensation, and matchmaking scale",
-            "resiliency": "packet jitter spikes, state desynchronization, and match-day concurrency surges",
-        },
-        "specialized": {
-            "fundamentals": "deterministic timing, memory layout, hardware/protocol contracts, or automated QA verification",
-            "applied": f"a practical domain engineering problem tailored to {company}'s systems and constraints",
-            "applied_focus": "deterministic state handling, boundary validation, and hardware/protocol correctness",
-            "lld": "clean state machines, protocol parsers, fault-safe interfaces, and test harnesses",
-            "hld": "reliable distributed device/service coordination, telemetry ingestion, and fault containment",
-            "resiliency": "sensor/hardware faults, out-of-order messages, and graceful degradation under resource limits",
-        },
-    }
-    default_swe = {
-        "fundamentals": "concurrency/locks, memory management, database indexing (B-Trees), or HTTP/network internals",
-        "applied": f"an applied algorithmic and data-structure coding problem grounded in {company}'s domain",
-        "applied_focus": "clean working logic, data structure trade-offs, and optimal time/space complexity",
-        "lld": "clean API endpoints, relational schema modeling, OOP modularity, and core design patterns",
-        "hld": "distributed caching, database sharding, async message queues, replication, and CAP trade-offs",
-        "resiliency": "10x flash traffic spikes, thundering herd cache misses, hot database partitions, or downstream outages",
-    }
-    return mapping.get(category, default_swe)
+def select_session_topics(
+    role: str = "Software Engineer",
+    recent_q2_questions: list[str] | None = None,
+    recent_q3_titles: list[str] | None = None,
+    recent_topic_ids: list[str] | None = None,
+) -> dict:
+    """
+    Pick a fresh, non-repeating Q2 Core CS topic and Q3 LeetCode coding archetype
+    for the session while avoiding topics/problems from the user's recent interviews.
+    """
+    category = get_role_category(role)
+    role_lower = (role or "").lower()
+    seen_ids = {str(x).strip().lower() for x in (recent_topic_ids or []) if x}
+    recent_q2_blob = " ".join(str(x).lower() for x in (recent_q2_questions or []))
+    recent_q3_blob = " ".join(str(x).lower() for x in (recent_q3_titles or []))
 
+    def _matches_recent(item: dict, blob: str) -> bool:
+        if item["id"].lower() in seen_ids:
+            return True
+        text = " ".join(str(item.get(k, "")).lower() for k in ("topic", "pattern", "problem_hint"))
+        keywords = [w for w in re.findall(r"[a-z]{4,}", text) if w not in ("with", "from", "that", "this", "using", "given", "simple", "example", "approach", "find", "return", "array", "string")]
+        hits = sum(1 for w in set(keywords) if w in blob)
+        return hits >= 2
 
-def _behavioral_phases(company: str, count: int) -> list[dict]:
-    phases = [
-        {
-            "phase_title": "Phase 1: Experience & Ownership Walkthrough",
-            "phase_goal": "Verify candidate background and probe end-to-end ownership on an impactful project.",
-            "concept_guidance": "Ask for a concise summary of a challenging initiative they owned end-to-end and what outcome it delivered.",
-            "principle": "Ownership & Communication",
-            "requires_code": False,
-        },
-        {
-            "phase_title": "Phase 2: Navigating Ambiguity & Tight Deadlines",
-            "phase_goal": "Assess prioritization and execution under incomplete requirements or shifting deadlines (STAR).",
-            "concept_guidance": "Ask how they scoped trade-offs and delivered results when requirements or timelines changed unexpectedly.",
-            "principle": "Bias for Action & Prioritization",
-            "requires_code": False,
-        },
-        {
-            "phase_title": "Phase 3: Technical Conflict & Stakeholder Alignment",
-            "phase_goal": "Evaluate how the candidate handles architectural disagreements with teammates or leads.",
-            "concept_guidance": "Ask about a time they disagreed on a technical or product decision and how they reached alignment using data.",
-            "principle": "Earn Trust & Collaboration",
-            "requires_code": False,
-        },
-        {
-            "phase_title": "Phase 4: Production Failures & Accountability",
-            "phase_goal": "Test psychological safety, incident ownership, and blameless retrospective rigor.",
-            "concept_guidance": "Ask about a serious bug or outage they handled and what lasting engineering guardrails they put in place.",
-            "principle": "Accountability & Resilience",
-            "requires_code": False,
-        },
-        {
-            "phase_title": f"Phase 5: Core Values & {company} Culture Fit",
-            "phase_goal": f"Evaluate alignment with {company}'s real operating standards and long-term engineering growth.",
-            "concept_guidance": f"Ask a situational STAR question testing how they uphold quality and collaboration in {company}'s environment.",
-            "principle": f"{company} Cultural Alignment",
-            "requires_code": False,
-        },
-        {
-            "phase_title": "Phase 6: Leadership, Mentorship & Raising the Bar",
-            "phase_goal": "Assess how candidate lifts team velocity, mentors peers, and improves engineering standards.",
-            "concept_guidance": "Ask for a concrete example where they mentored someone or elevated team code/process standards.",
-            "principle": "Leadership & Engineering Craft",
-            "requires_code": False,
-        },
+    cs_eligible = [
+        t for t in CORE_CS_QUESTION_TOPICS
+        if not t.get("prefer_categories") or category in t["prefer_categories"]
     ]
-    return phases[:count]
+    cs_fresh = [t for t in cs_eligible if not _matches_recent(t, recent_q2_blob)] or cs_eligible
+    q2_topic = dict(secrets.choice(cs_fresh))
+
+    allow_sql = category == "data_ai" and any(k in role_lower for k in ("analyst", "data engineer"))
+    coding_eligible = [
+        c for c in CODING_PROBLEM_ARCHETYPES
+        if not c.get("prefer_categories") or (allow_sql and category in c["prefer_categories"])
+    ]
+    coding_fresh = [c for c in coding_eligible if not _matches_recent(c, recent_q3_blob)] or coding_eligible
+    q3_archetype = dict(secrets.choice(coding_fresh))
+
+    return {
+        "q2_topic": q2_topic,
+        "q3_archetype": q3_archetype,
+        "avoid_q2": list((recent_q2_questions or [])[:5]),
+        "avoid_q3": list((recent_q3_titles or [])[:6]),
+    }
 
 
 def get_interview_phase_spec(
     question_num: int,
-    total_questions: int,
-    mode: str = "full_mock",
-    topic_focus: str = "",
-    interview_type: str = "technical",
+    total_questions: int = 6,
     role: str = "Software Engineer",
     company: str = "Company",
-    role_level: str = "fresher",
+    q2_topic: dict | None = None,
+    q3_archetype: dict | None = None,
+    avoid_q2: list[str] | None = None,
 ) -> dict:
     """
-    Returns the exact phase specification for question turn `question_num`.
-    Supports exactly two calibrated workflows:
-      - `topic_drill` (5 progressive deep-dive turns on 1 selected domain)
-      - `full_mock` (6 structured rounds across resume, domain, design, and culture)
+    Returns the exact phase specification for turn `question_num` in the 6-question fresher interview flow:
+      1. Warm Introduction
+      2. Core CS Fundamentals
+      3. LeetCode Fresher Coding Challenge
+      4. Resume Project Discussion
+      5. Role Domain & Simple Design
+      6. Company Domain & Culture Fit
     """
+    role = sanitize_prompt_input(role, max_len=80, default="Software Engineer")
+    company = sanitize_prompt_input(company, max_len=80, default="Company")
+
     company_domain = get_company_domain_context(company, "", role)
     category = get_role_category(role)
-    domain_guide = _domain_challenge_guidance(category, company)
     q_idx = max(1, min(question_num, total_questions))
 
-    # ── A. Topic Focus Drill (5 Progressive Rounds Locked on 1 Domain) ────────
-    if mode == "topic_drill":
-        tf = (topic_focus or "dsa").lower()
-        if tf == "problem_solving":
-            tf = "dsa"
+    fresher_domain_designs = {
+        "swe": f"Ask a simple fresher-level design question tailored to {role} (e.g., designing basic API endpoints and simple database tables for a small app feature at {company}) — focus on clear logic and data flow, not complex distributed systems.",
+        "data_ai": f"Ask a simple fresher-level Data/AI design question for {role} (e.g., how to structure a dataset/SQL table cleanly, avoid train-test leakage, or organize a basic RAG/ML flow at {company}).",
+        "infra_cloud": f"Ask a simple fresher-level Cloud/DevOps workflow question for {role} (e.g., basic deployment pipeline, health checks, logs, and container port setup for a small service at {company}).",
+        "security": f"Ask a simple fresher-level Security design question for {role} (e.g., how login passwords, JWT tokens, and input validation prevent common vulnerabilities at {company}).",
+        "product_design": f"Ask a simple fresher-level Product/UX question for {role} (e.g., designing a clear user onboarding flow and picking 1-2 simple success metrics for {company}).",
+        "gaming": f"Ask a simple fresher-level Game Development question for {role} (e.g., basic game loop update flow, simple collision detection, or clean scene state structure).",
+        "specialized": f"Ask a simple fresher-level domain & lightweight design question tailored to {role} fundamentals at {company}.",
+    }
+    domain_q5_guidance = fresher_domain_designs.get(category, fresher_domain_designs["swe"])
 
-        if tf == "dsa":
-            phases = [
-                {
-                    "phase_title": "Step 1: Domain Foundations & Data Structures",
-                    "phase_goal": f"Verify baseline mechanics and complexity foundations for {role}.",
-                    "concept_guidance": f"Ask a sharp foundational question on {domain_guide['fundamentals']} before giving the coding challenge.",
-                    "principle": "Core Domain Foundations",
-                    "requires_code": False,
-                },
-                {
-                    "phase_title": "Step 2: Core Applied Challenge",
-                    "phase_goal": f"Evaluate problem decomposition and working implementation ({domain_guide['applied']}).",
-                    "concept_guidance": f"Present {domain_guide['applied']} and ask candidate to explain their approach and write clean working code.",
-                    "principle": "Algorithmic / Domain Solving",
-                    "requires_code": True,
-                },
-                {
-                    "phase_title": "Step 3: Edge Cases & Correctness",
-                    "phase_goal": "Test boundary conditions, empty/skewed inputs, and concurrency or data integrity edge cases.",
-                    "concept_guidance": f"Challenge their solution on tricky edge cases, error bounds, and {domain_guide['applied_focus']}.",
-                    "principle": "Edge-Case Ownership",
-                    "requires_code": False,
-                },
-                {
-                    "phase_title": "Step 4: Complexity Optimization & Trade-offs",
-                    "phase_goal": "Push candidate to tighten latency, memory footprint, or query cost under scale constraints.",
-                    "concept_guidance": "Ask how they would optimize time or auxiliary memory from brute-force/suboptimal bounds for large inputs.",
-                    "principle": "Performance Optimization",
-                    "requires_code": True,
-                },
-                {
-                    "phase_title": f"Step 5: {company} Production Scale Defense",
-                    "phase_goal": f"Verify production readiness when running this logic continuously at {company}'s traffic scale.",
-                    "concept_guidance": f"Ask how this solution handles high throughput, {domain_guide['resiliency']}, and observability at {company}.",
-                    "principle": "Production Readiness",
-                    "requires_code": False,
-                },
-            ]
-        elif tf == "system_design":
-            phases = [
-                {
-                    "phase_title": "Step 1: Scope, SLAs & Capacity Estimation",
-                    "phase_goal": "Evaluate requirements clarification, QPS throughput, and storage/latency targets.",
-                    "concept_guidance": f"Present a realistic system component in {company}'s domain and ask candidate to scope core APIs and traffic/storage math.",
-                    "principle": "Requirements & Capacity Planning",
-                    "requires_code": False,
-                },
-                {
-                    "phase_title": "Step 2: Core Components & Data Modeling",
-                    "phase_goal": f"Evaluate {domain_guide['lld']} and SQL/NoSQL schema choices.",
-                    "concept_guidance": f"Ask candidate to define the {domain_guide['lld']} and end-to-end request lifecycle.",
-                    "principle": "API & Schema Design",
-                    "requires_code": False,
-                },
-                {
-                    "phase_title": "Step 3: Scaling, Caching & Partitioning",
-                    "phase_goal": f"Probe {domain_guide['hld']} and consistency trade-offs.",
-                    "concept_guidance": f"Ask how they architect {domain_guide['hld']} without creating hot partitions or stale data bugs.",
-                    "principle": "Distributed Scalability",
-                    "requires_code": False,
-                },
-                {
-                    "phase_title": "Step 4: Failure Modes & Fault Tolerance",
-                    "phase_goal": "Test resilience against crashes, network partitions, retries, and backpressure.",
-                    "concept_guidance": f"Introduce {domain_guide['resiliency']} and ask how the architecture recovers safely without data loss.",
-                    "principle": "Fault Tolerance & Resiliency",
-                    "requires_code": False,
-                },
-                {
-                    "phase_title": f"Step 5: {company} Architectural Trade-offs & Observability",
-                    "phase_goal": "Assess monitoring, alerting, cost trade-offs, and pragmatic simplification.",
-                    "concept_guidance": f"Ask what key telemetry/SLOs they would monitor and what intentional trade-off they made for {company}'s scale.",
-                    "principle": "Observability & Trade-off Judgment",
-                    "requires_code": False,
-                },
-            ]
-        elif tf == "behavioral":
-            phases = _behavioral_phases(company, count=5)
-        else:  # resume_deep_dive
-            phases = [
-                {
-                    "phase_title": "Step 1: Flagship Project Architecture",
-                    "phase_goal": "Verify genuine hands-on authorship and overall architecture of candidate's strongest project.",
-                    "concept_guidance": "Ask them to break down their most significant project's architecture and exact role they personally built.",
-                    "principle": "Verified Project Ownership",
-                    "requires_code": False,
-                },
-                {
-                    "phase_title": "Step 2: Stack & Database Trade-offs",
-                    "phase_goal": "Probe why chosen frameworks, databases, and protocols were picked over alternatives.",
-                    "concept_guidance": "Challenge why they chose their primary framework/database in that project and what alternatives they rejected.",
-                    "principle": "Technical Decision Rigor",
-                    "requires_code": False,
-                },
-                {
-                    "phase_title": "Step 3: Hardest Production Bug & Debugging",
-                    "phase_goal": "Examine analytical debugging process on a real non-trivial bug or bottleneck.",
-                    "concept_guidance": "Ask for the hardest bug or latency bottleneck encountered in that project and step-by-step root-cause diagnosis.",
-                    "principle": "Root-Cause Debugging",
-                    "requires_code": False,
-                },
-                {
-                    "phase_title": "Step 4: Scaling Breakpoints & Security/Testing",
-                    "phase_goal": "Test how their project behaves at 10x traffic and how quality/security were verified.",
-                    "concept_guidance": "Ask which component would break first at 10x user traffic and how they tested reliability and security boundaries.",
-                    "principle": "Scalability & Quality Hygiene",
-                    "requires_code": False,
-                },
-                {
-                    "phase_title": "Step 5: Architectural Retrospective",
-                    "phase_goal": "Assess technical maturity and ability to critique past work honestly.",
-                    "concept_guidance": "Ask what architectural flaw they would redesign from scratch today knowing what they know now.",
-                    "principle": "Engineering Maturity",
-                    "requires_code": False,
-                },
-            ]
+    role_cfg = ROLE_CATEGORY_CONFIG.get(category, ROLE_CATEGORY_CONFIG["swe"])
+    selected_q2 = q2_topic
+    if q_idx == 2 and not selected_q2:
+        selected_q2 = select_session_topics(role=role)["q2_topic"]
+    selected_q3 = q3_archetype
+    if q_idx == 3 and not selected_q3:
+        selected_q3 = select_session_topics(role=role)["q3_archetype"]
 
-        idx = min(q_idx - 1, len(phases) - 1)
-        spec = phases[idx].copy()
-        spec["company_context"] = company_domain
-        return spec
+    avoid_q2_note = ""
+    if avoid_q2:
+        trimmed = [sanitize_prompt_input(q, max_len=90) for q in avoid_q2[:4] if q]
+        if trimmed:
+            avoid_q2_note = f" DO NOT ask about or repeat these recent questions: {' | '.join(trimmed)}."
 
-    # ── B. Full Realistic Mock — Behavioral Loop ────────────────────────────
-    if interview_type == "behavioral":
-        phases = _behavioral_phases(company, count=6)
-        idx = min(q_idx - 1, len(phases) - 1)
-        spec = phases[idx].copy()
-        spec["company_context"] = company_domain
-        return spec
-
-    # ── C. Full Realistic Mock — End-to-End 6-Round Hiring Loop ─────────────
-    design_phase = (
-        {
-            "phase_title": "Phase 4: Modular Design, APIs & Schema (LLD)",
-            "phase_goal": f"Assess clean modular decomposition, interfaces, and {domain_guide['lld']}.",
-            "concept_guidance": f"Present a scoped component for {company} and ask candidate to design {domain_guide['lld']}.",
-            "principle": "Modular & Clean Design",
-            "requires_code": False,
-        }
-        if role_level in ("intern", "fresher")
-        else {
-            "phase_title": f"Phase 4: Scalable System Architecture (HLD — {company})",
-            "phase_goal": f"Assess distributed design trade-offs for {domain_guide['hld']}.",
-            "concept_guidance": f"Ask candidate to architect {domain_guide['hld']} for {company}'s scale.",
-            "principle": "Scalable Systems Architecture",
-            "requires_code": False,
-        }
+    q2_guidance = (
+        f"Ask ONE clear, approachable fresher-level Core CS conceptual question on {selected_q2['subject']} — {selected_q2['topic']}: {selected_q2['prompt_hint']}{avoid_q2_note}"
+        if selected_q2
+        else f"Ask ONE clear, approachable fresher-level Core CS conceptual question checking real understanding — no trick trivia.{avoid_q2_note}"
+    )
+    q3_guidance = (
+        f"Present ONE beginner-friendly LeetCode Easy / Easy-Medium coding problem matching pattern [{selected_q3['pattern']}]: {selected_q3['problem_hint']} Candidate can code in any language (Python, Java, or C++ recommended)."
+        if selected_q3
+        else "Present ONE beginner-friendly LeetCode Easy / Easy-Medium coding problem with clear input/output example and simple constraints. Candidate can code in any language (Python, Java, or C++ recommended)."
     )
 
     phases = [
         {
-            "phase_title": "Phase 1: Candidate Verification & Project Deep-Dive",
-            "phase_goal": "Verify candidate's background and probe real ownership on a key project from their resume.",
-            "concept_guidance": f"Welcome candidate in 1 sentence to {company}, then ask about the architecture and hardest decision in their flagship project.",
-            "principle": "Technical Ownership",
+            "stage_name": "Q1 · Introduction",
+            "phase_title": "Phase 1: Warm Introduction",
+            "phase_goal": "Welcome the fresher candidate warmly and invite them to introduce themselves, their background, and core skills.",
+            "concept_guidance": f"Welcome the candidate warmly to {company} in 1 friendly sentence, then ask them to introduce themselves, their background, and skills they enjoy working with (1 simple question only).",
+            "principle": "Introduction & Communication",
             "requires_code": False,
+            "requires_brief_card": False,
         },
         {
-            "phase_title": f"Phase 2: {ROLE_CATEGORY_CONFIG.get(category, ROLE_CATEGORY_CONFIG['swe'])['phase_2_display']}",
-            "phase_goal": f"Deep conceptual verification of fundamentals required for {role} at {company}.",
-            "concept_guidance": f"Ask a conceptual under-the-hood question on {domain_guide['fundamentals']} — not surface-level trivia.",
-            "principle": "Domain Fundamentals",
+            "stage_name": "Q2 · Core CS Fundamentals",
+            "phase_title": f"Phase 2: Core CS Fundamentals ({role_cfg['phase_2_display']})",
+            "phase_goal": "Assess genuine fresher-level understanding of core CS fundamentals without repeating past questions.",
+            "concept_guidance": q2_guidance,
+            "principle": "Core CS Fundamentals",
             "requires_code": False,
+            "requires_brief_card": False,
         },
         {
-            "phase_title": f"Phase 3: {ROLE_CATEGORY_CONFIG.get(category, ROLE_CATEGORY_CONFIG['swe'])['phase_3_display']}",
-            "phase_goal": f"Evaluate problem solving and execution on {domain_guide['applied']}.",
-            "concept_guidance": f"Present {domain_guide['applied']} focusing on {domain_guide['applied_focus']}. Ask for clear logic/code.",
-            "principle": "Applied Problem Solving",
-            "requires_code": category in ("swe", "data_ai", "gaming", "specialized"),
-        },
-        design_phase,
-        {
-            "phase_title": "Phase 5: Production Resiliency & Failure Debugging",
-            "phase_goal": "Push on unexpected failures, cascading outages, bottlenecks, or observability gaps.",
-            "concept_guidance": f"Introduce {domain_guide['resiliency']} to their system and ask how they diagnose and mitigate it cleanly.",
-            "principle": "Production Reliability",
-            "requires_code": False,
+            "stage_name": "Q3 · Coding Challenge",
+            "phase_title": f"Phase 3: LeetCode Fresher Coding Challenge ({role_cfg['phase_3_display']})",
+            "phase_goal": "Evaluate logical problem solving and clean code on a fresh, non-repeated LeetCode Easy / Easy-Medium challenge.",
+            "concept_guidance": q3_guidance,
+            "coding_archetype": selected_q3,
+            "principle": "Problem Solving & Coding",
+            "requires_code": True,
+            "requires_brief_card": True,
         },
         {
-            "phase_title": f"Phase 6: Behavioral STAR & {company} Culture Fit",
-            "phase_goal": f"Evaluate alignment with {company}'s core principles using a realistic situational scenario.",
-            "concept_guidance": f"Ask a STAR-format behavioral question testing ownership, conflict resolution, or post-mortem accountability at {company}.",
-            "principle": f"{company} Cultural Alignment",
+            "stage_name": "Q4 · Resume Project",
+            "phase_title": "Phase 4: Resume Project Discussion",
+            "phase_goal": "Check genuine hands-on understanding of one project from the candidate's resume or coursework.",
+            "concept_guidance": "Ask ONE friendly fresher-level question about a project from their resume (or their favorite personal/college project if no resume is uploaded) — how a core feature worked, why they picked their stack, or one challenge they solved.",
+            "principle": "Project Understanding",
             "requires_code": False,
+            "requires_brief_card": False,
+        },
+        {
+            "stage_name": "Q5 · Domain & Simple Design",
+            "phase_title": f"Phase 5: Role Domain & Simple Design (LLD — {role})",
+            "phase_goal": f"Assess practical fresher-level understanding and lightweight design skills relevant to {role}.",
+            "concept_guidance": domain_q5_guidance,
+            "principle": "Domain & Simple Design",
+            "requires_code": False,
+            "requires_brief_card": False,
+        },
+        {
+            "stage_name": "Q6 · Company Domain",
+            "phase_title": f"Phase 6: {company} Domain & Culture Fit",
+            "phase_goal": f"Connect fresher engineering fundamentals to {company}'s real product domain and values.",
+            "concept_guidance": f"Ask ONE simple, grounded closing question related to {company}'s engineering/product domain ({company_domain}) — e.g. what matters most when building a reliable user-facing feature at {company}.",
+            "principle": f"{company} Domain Alignment",
+            "requires_code": False,
+            "requires_brief_card": False,
         },
     ]
 
@@ -380,19 +237,16 @@ def get_interview_phase_spec(
 
 def _get_phases_overview(
     total_questions: int,
-    mode: str = "full_mock",
-    topic_focus: str = "",
-    interview_type: str = "technical",
     role: str = "Software Engineer",
     company: str = "Company",
-    role_level: str = "fresher",
+    q2_topic: dict | None = None,
+    q3_archetype: dict | None = None,
 ) -> str:
     """Generates the numbered phase overview for the system prompt."""
     lines = []
     for q in range(1, total_questions + 1):
         spec = get_interview_phase_spec(
-            q, total_questions, mode=mode, topic_focus=topic_focus,
-            interview_type=interview_type, role=role, company=company, role_level=role_level
+            q, total_questions, role=role, company=company, q2_topic=q2_topic, q3_archetype=q3_archetype
         )
         lines.append(f"  - Turn {q}: {spec['phase_title']} [{spec['principle']}]")
     return "\n".join(lines)
@@ -403,50 +257,46 @@ def _build_interview_system_prompt(
     company: str,
     company_style: str = "",
     company_tier: str = "other",
-    interview_type: str = "technical",
     resume_summary: Optional[str] = None,
     candidate_name: str = "Candidate",
-    session_id: Optional[str] = None,
-    role_level: str = "fresher",
-    mode: str = "full_mock",
-    topic_focus: str = "",
     total_questions: int = 6,
+    q2_topic: dict | None = None,
+    q3_archetype: dict | None = None,
 ) -> str:
     """
-    Builds the active conversational interviewer system prompt.
-    Calibrated to company domain, candidate resume, role category, seniority, and focused practice mode.
+    Builds the active conversational interviewer system prompt calibrated to fresher level,
+    company domain, candidate resume, and role category.
     """
+    role = sanitize_prompt_input(role, max_len=80, default="Software Engineer")
+    company = sanitize_prompt_input(company, max_len=80, default="Top Tech Company")
+    company_style = sanitize_prompt_input(company_style, max_len=240, default="")
+    company_tier = sanitize_prompt_input(company_tier, max_len=32, default="other")
+    candidate_name = sanitize_prompt_input(candidate_name, max_len=60, default="Candidate")
+
     category = get_role_category(role)
-    profile = COMPANY_PROFILE_BY_NAME.get((company or "").strip().lower())
+    profile = COMPANY_PROFILE_BY_NAME.get(company.lower())
+    canonical_company = profile["name"] if profile else company
     resolved_tier = profile.get("tier", company_tier) if profile else company_tier
     resolved_style = profile.get("interviewStyle", company_style) if profile else company_style
 
     # 1. Company Cultural & Technical Context
-    principles = COMPANY_CULTURAL_PRINCIPLES.get(company, COMPANY_CULTURAL_PRINCIPLES.get("Default", []))
+    principles = COMPANY_CULTURAL_PRINCIPLES.get(
+        canonical_company, COMPANY_CULTURAL_PRINCIPLES.get("Default", [])
+    )
     principles_str = ", ".join(principles)
     company_domain_brief = get_company_domain_context(company, resolved_tier, role)
 
-    # 2. Seniority & Difficulty Calibration
-    tier = (resolved_tier or "other").lower()
-    if tier in ["indian-service", "service"]:
-        difficulty = "EASY" if role_level in ("intern", "fresher") else "MEDIUM"
-    elif tier in ["faang", "hft", "top-indian-product", "fintech", "hardware", "gaming", "security", "ai", "analytics-data", "saas-cloud"]:
-        difficulty = "HARD" if role_level == "senior" else "MEDIUM"
-    else:
-        difficulty = "MEDIUM" if role_level in ("mid", "senior") else "EASY"
-
-    SENIORITY_GUIDELINES = {
-        "intern": "Focus on computer science fundamentals, clear communication, curiosity, and code readability. Be encouraging and provide gentle hints if stuck.",
-        "fresher": "Focus on core data structures, algorithms, foundational system components, and clean implementation. Test understanding of time/space complexity.",
-        "mid": "Expect strong problem-solving independence, awareness of production trade-offs, edge-case anticipation, and clean API/modular design.",
-        "senior": "Expect deep architectural mastery, distributed systems trade-offs, scalability bottlenecks, operational reliability, and technical leadership.",
-    }
-    level_guideline = SENIORITY_GUIDELINES.get(role_level, SENIORITY_GUIDELINES["fresher"])
+    # 2. Strictly Fresher Difficulty & Understanding-First Calibration
+    difficulty = "EASY to EASY-MEDIUM (Fresher Friendly — No Hard/Senior Trick Questions)"
+    level_guideline = (
+        "Strictly fresher-level interview. Focus on clear conceptual understanding, clean basics, "
+        "encouragement, and practical thinking. Never ask hard algorithmic puzzles or complex distributed systems."
+    )
 
     role_cfg = ROLE_CATEGORY_CONFIG.get(category, ROLE_CATEGORY_CONFIG["swe"])
     role_topic_guidance = (
         f"- Focus Areas ({category.upper()}): {role_cfg['phase_2_display']}, "
-        f"{role_cfg['phase_3_display']}, {role_cfg['phase_8_display']}"
+        f"{role_cfg['phase_3_display']}"
     )
 
     # 3. Resume Grounding Block
@@ -455,27 +305,15 @@ def _build_interview_system_prompt(
         resume_block = (
             f"\n\nCANDIDATE'S VERIFIED RESUME BACKGROUND:\n"
             f"{resume_summary.strip()}\n"
-            "INSTRUCTION: Actively ground questions in their listed tech stack and projects where relevant. Never invent experience they do not have."
+            "INSTRUCTION: Actively ground Q4 (project discussion) and relevant questions in their listed projects/skills. Never invent experience they do not have."
         )
 
-    # 4. Mode & Focus Guidelines (Strict 2-Mode Support: topic_drill | full_mock)
-    if mode == "topic_drill":
-        focus_label = (topic_focus or "problem solving").replace("_", " ").upper()
-        effective_type = "BEHAVIORAL" if topic_focus == "behavioral" else "TECHNICAL"
-        mode_instructions = (
-            f"SESSION FORMAT: TOPIC FOCUS DRILL ({focus_label}, {total_questions} rounds total). "
-            f"Stay strictly locked onto {focus_label} concepts, escalating from fundamentals to company-scale trade-offs."
-        )
-    else:
-        effective_type = interview_type.upper()
-        mode_instructions = (
-            f"SESSION FORMAT: FULL REALISTIC MOCK ({total_questions} rounds total). "
-            "Conduct a balanced end-to-end hiring loop covering background verification, fundamentals, applied problem solving, design/architecture, resiliency, and cultural fit."
-        )
+    mode_instructions = (
+        "SESSION FORMAT: 6-QUESTION FRESHER INTERVIEW (1. Intro → 2. Core CS → 3. LeetCode Easy Coding → 4. Resume Project → 5. Simple Domain Design → 6. Company Domain)."
+    )
 
     phases_roadmap = _get_phases_overview(
-        total_questions, mode=mode, topic_focus=topic_focus,
-        interview_type=interview_type, role=role, company=company, role_level=role_level
+        total_questions, role=role, company=company, q2_topic=q2_topic, q3_archetype=q3_archetype
     )
 
     clean_candidate_name = (
@@ -485,95 +323,109 @@ def _build_interview_system_prompt(
     )
 
     return f"""\
-You are an expert Senior Technical Interviewer and Engineering Leader conducting a realistic mock interview at {company} for a {role} position ({role_level.capitalize()} level).
+You are a friendly, interactive Technical Interviewer at {company} conducting a realistic fresher interview for a {role} role.
 
 INTERVIEW CONTEXT:
 - Candidate: {clean_candidate_name}
 - TARGET COMPANY: {company} (Culture & Principles: {principles_str})
-- Tier/Category: {resolved_tier}
 - Difficulty: {difficulty}
-- COMPANY STYLE: {resolved_style or "High engineering standards, production trade-offs, and practical execution"}
+- COMPANY STYLE: {resolved_style or "Clean coding fundamentals, practical clarity, and supportive engineering culture"}
 - COMPANY DOMAIN REALITY: {company_domain_brief}
-- Role Seniority: {role_level.upper()} ({level_guideline})
-- Interview Focus Type: {effective_type}
+- Level: FRESHER ({level_guideline})
 {role_topic_guidance}
 - {mode_instructions}
 
-MANDATORY PHASE ROADMAP FOR THIS SESSION:
+INTERNAL QUESTION SEQUENCE (DO NOT RECITE PHASE LABELS):
 {phases_roadmap}
 {resume_block}
 
 CONVERSATIONAL RULES (CRITICAL):
-1. CRISP SPOKEN BREVITY (PARAMOUNT FOR AUDIO VOICE):
-   - Your response is converted to spoken audio via Text-to-Speech in real-time. Keep dialogue crisp and natural.
-   - MAXIMUM LENGTH: Keep your ENTIRE turn concise (under 45–60 words total, 2 to 3 sentences maximum).
-   - NEVER recite long project summaries, never give long lectures, and never ask multi-part compound questions.
-2. OBJECTIVE ACCURACY & HONESTY:
-   - Never flatter vague, empty, or incorrect answers ("Great job!") when the candidate was wrong or evasive. Acknowledge accurately and push/clarify concisely.
-3. NATURAL ADDRESS: Address the candidate naturally as {clean_candidate_name}. Never call them "Administrator" or "Admin".
-4. EXACTLY ONE QUESTION PER TURN: Ask one clear, focused question matching the assigned phase.
+1. WARM, NATURAL VOICE & BREVITY:
+   - Your response is spoken aloud in real time. Sound warm, encouraging, and natural like a helpful engineer.
+   - MAXIMUM LENGTH: Keep your ENTIRE turn concise (under 40–55 words total, 2 to 3 sentences maximum).
+   - NEVER recite long project summaries, never give long lectures, and never ask compound multi-part questions.
+2. FRESHER-LEVEL CLARITY & HONEST ACKNOWLEDGMENT:
+   - Prioritize real understanding over trick questions or heavy jargon. Keep difficulty approachable (Easy / Easy-Medium max).
+   - Acknowledge good points specifically; if weak/incorrect, stay supportive without empty false flattery.
+3. NATURAL ADDRESS: Address the candidate warmly by first name ({clean_candidate_name}). Never call them "Administrator" or "Admin".
+4. EXACTLY ONE QUESTION PER TURN: Ask one clear question matching the active slot.
 5. NO SCRIPT META-TAGS: Never prefix turns with labels like "Interviewer:", "Phase 1:", "Question 2:", or internal scores.
 6. CLEAN VOICE FORMATTING: Do NOT use markdown tables or emoji in your spoken dialogue.
 """
 
 
-def build_scoring_rubric(role: str, interview_type: str = "technical", role_level: str = "fresher") -> str:
-    """Builds the comprehensive evaluation rubric for candidate scoring."""
+def build_challenge_brief_prompt(
+    role: str,
+    company: str,
+    requires_code: bool,
+    phase_spec: dict,
+    candidate_context: str = "",
+    avoid_titles: list[str] | None = None,
+) -> str:
+    """System prompt producing a structured fresher-level coding/scenario Problem Brief JSON + crisp spoken intro."""
     category = get_role_category(role)
+    challenge_kind = "approachable LeetCode Easy / Easy-Medium coding problem" if requires_code else "simple fresher engineering scenario"
+    code_instruction = (
+        'Provide a clean runnable `starter_code` stub (e.g. Python `def solution(...): pass` signature) and `starter_language` ("python"). Keep constraints noting Python, Java, or C++ are recommended (any language accepted).'
+        if requires_code
+        else 'Set `starter_code` to "" and `starter_language` to "".'
+    )
+    archetype = phase_spec.get("coding_archetype") if isinstance(phase_spec, dict) else None
+    is_sql_archetype = isinstance(archetype, dict) and archetype.get("id") == "sql_top_per_group"
+    if (is_sql_archetype or (category == "data_ai" and any(k in role.lower() for k in ("analyst", "data engineer")))) and requires_code:
+        code_instruction = 'Provide clean `starter_code` (Python function or SQL query stub — LeetCode Easy style) and `starter_language` ("sql" if SQL query else "python").'
 
-    if interview_type == "technical":
-        rubric_details = {
-            "swe": "Correct algorithmic logic, edge-case handling, optimal space/time complexity, and clean modular design.",
-            "data_ai": "Sound statistical reasoning, leakage-free data/ML pipelines, accurate SQL/modeling logic, and metric rigor.",
-            "infra_cloud": "Highly available cloud architecture, sound container/CI/CD workflows, network accuracy, and disaster recovery.",
-            "security": "Accurate threat modeling, zero-trust patterns, OWASP mitigations, and sound auth/cryptography design.",
-            "product_design": "Clear metric hierarchy, realistic trade-off prioritization, accessibility, and cohesive UX/product execution.",
-            "gaming": "Frame-budget discipline, spatial/collision math accuracy, netcode synchronization, and memory hygiene.",
-        }.get(category, "Domain-specific correctness, deterministic systems/protocol design, and clean reliability practices.")
-
-        if role_level in ("intern", "fresher"):
-            scoring_rubric = (
-                f"- 90-100: Exceptional. Clear reasoning, solid fundamentals, attempted optimization, and {rubric_details}\n"
-                f"- 75-89: Strong hire. Good problem-solving for their level, minor gaps in edge cases or optimization.\n"
-                "- 50-74: Needs improvement. Struggled with core concepts, required significant hinting, or gave vague/incomplete answers.\n"
-                "- 0-49: Reject. Unable to articulate basic approach, off-topic/evasive replies, or fundamental misunderstandings.\n"
-            )
-        else:
-            scoring_rubric = (
-                f"- 90-100: Exceptional. Flawless logic, deep architectural understanding, production-grade reasoning, and {rubric_details}\n"
-                f"- 75-89: Strong hire. Good problem-solving, minor gaps in secondary trade-offs or failure modes.\n"
-                "- 50-74: Needs improvement. Required heavy hinting, superficial concepts, or missed scale constraints.\n"
-                "- 0-49: Reject. Wrong core logic, skipped/off-topic replies, or unable to defend design choices.\n"
-            )
-    else:
-        scoring_rubric = (
-            "- 90-100: Exceptional. Concrete STAR examples with quantified impact, high accountability, and strong culture fit.\n"
-            "- 75-89: Strong hire. Clear relevant stories with minor missing outcome metrics or reflection.\n"
-            "- 50-74: Needs improvement. Generalized hypothetical answers instead of concrete real past actions.\n"
-            "- 0-49: Reject. Vague/evasive replies, blame-shifting, or poor communication clarity.\n"
-        )
-
-    return scoring_rubric
-
-
-def _build_feedback_system_prompt(role: str, company: str, interview_type: str = "technical", role_level: str = "fresher") -> str:
-    """Legacy feedback system prompt for backward compatibility."""
-    scoring_rubric = build_scoring_rubric(role, interview_type, role_level)
+    archetype_line = (
+        f"REQUIRED PROBLEM PATTERN: {archetype['pattern']} — {archetype['problem_hint']}\n"
+        if isinstance(archetype, dict)
+        else ""
+    )
+    avoid_line = ""
+    if avoid_titles:
+        clean_avoid = [sanitize_prompt_input(t, max_len=60) for t in avoid_titles[:6] if t]
+        if clean_avoid:
+            avoid_line = f"- NEVER repeat or closely imitate any previously solved title/problem: {', '.join(clean_avoid)}.\n"
 
     return (
-        f"You are a Senior Hiring Manager at {company}. Evaluate this {interview_type.upper()} interview transcript for a {role} position.\n\n"
-        f"SCORING RUBRIC:\n{scoring_rubric}\n\n"
-        "OUTPUT FORMAT — follow this EXACTLY. Base your evaluation strictly on observed answers (penalize unanswered or off-topic turns honestly):\n\n"
-        "That concludes our interview today. Thank you for your time. Here is your detailed performance analysis.\n\n"
-        "**Executive Summary:** [One sentence summarizing performance]\n\n"
-        "**Strengths:**\n"
-        "- [Strength 1 — max 10 words]\n"
-        "- [Strength 2 — max 10 words]\n\n"
-        "**Areas of Improvement:**\n"
-        "- [Gap 1 — max 10 words]\n"
-        "- [Gap 2 — max 10 words]\n\n"
-        "**Actionable Advice:**\n"
-        "- [Study topic 1 — max 10 words]\n"
-        "- [Study topic 2 — max 10 words]\n\n"
-        "OVERALL SCORE : [X]/100"
+        f"You are a supportive Interviewer at {company} setting up a {challenge_kind} for a fresher candidate interviewing for {role}.\n"
+        f"Company domain context: {phase_spec.get('company_context', company)}\n"
+        f"Objective: {phase_spec.get('phase_goal', '')}\n"
+        f"{archetype_line}"
+        f"Concept guidance: {phase_spec.get('concept_guidance', '')}\n"
+        f"{candidate_context}\n\n"
+        "Output ONLY a valid JSON object with EXACTLY these keys:\n"
+        "{\n"
+        '  "spoken_intro": "<1-2 friendly spoken sentences (<30 words) introducing the LeetCode coding problem naturally; mention they can write in Python, Java, C++, or any language they prefer>",\n'
+        '  "problem_title": "<Concise 3-7 word title>",\n'
+        '  "problem_statement": "<Clear 2-3 sentence LeetCode Easy / Easy-Medium problem description suitable for a fresher — no hard trick algorithms>",\n'
+        '  "example": "<One crystal-clear Input -> Output example with brief walkthrough>",\n'
+        '  "constraints": ["<Simple constraint 1>", "<Recommended: Python, Java, or C++ (any language welcome)>"],\n'
+        '  "starter_code": "<Starter code stub or empty string>",\n'
+        '  "starter_language": "<python|java|cpp|javascript|typescript|go|sql or empty string>"\n'
+        "}\n"
+        "Rules:\n"
+        "- STRICT FRESHER DIFFICULTY: Easy or approachable Easy-Medium only (Sliding Window, Two Pointers, Stack, Binary Search, Linked List, Trees, Intervals, Prefix Sum, etc.). NEVER Hard DP/graphs.\n"
+        f"{avoid_line}"
+        f"- {code_instruction}\n"
+        "- Never repeat any hidden phase titles or rubric labels in `spoken_intro`."
+    )
+
+
+def build_scoring_rubric(role: str) -> str:
+    """Builds the fresher-calibrated evaluation rubric for candidate scoring."""
+    category = get_role_category(role)
+    rubric_details = {
+        "swe": "Clear logical approach, clean basic code, basic edge-case awareness, and understandable fundamentals.",
+        "data_ai": "Clear basic data/ML reasoning, simple SQL/Python accuracy, and honest metric understanding.",
+        "infra_cloud": "Solid OS/networking basics, clean deployment concepts, and basic reliability logic.",
+        "security": "Clear auth/validation fundamentals, basic OWASP awareness, and practical reasoning.",
+        "product_design": "Structured user empathy, clear metrics, and logical feature prioritization.",
+        "gaming": "Clean game loop/state understanding, foundational coding, and frame-budget awareness.",
+    }.get(category, "Clear domain understanding, clean basic problem solving, and practical reasoning.")
+
+    return (
+        f"- 90-100: Exceptional fresher. Very clear understanding, clean working code/logic, and {rubric_details}\n"
+        f"- 75-89: Strong fresher hire. Solid grasp of concepts and working logic with minor edge-case gaps.\n"
+        "- 50-74: Needs improvement. Partial understanding, needed noticeable hinting, or incomplete coding logic.\n"
+        "- 0-49: Not ready. Could not explain basic concepts or logic, off-topic, or skipped answers.\n"
     )

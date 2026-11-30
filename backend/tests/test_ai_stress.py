@@ -25,7 +25,6 @@ sys.path.insert(0, os.path.abspath("backend"))
 os.environ["APP_ENV"] = "test"
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["REDIS_URL"] = ""
-os.environ["SENTRY_DSN"] = ""
 os.environ["BYPASS_KEY_CHECK"] = "true"
 os.environ["TESTING"] = "true"
 

@@ -10,7 +10,7 @@ Tables:
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Column, DateTime, Float, ForeignKey, String, Text, Integer, Date
+from sqlalchemy import JSON, Column, DateTime, Float, ForeignKey, String, Text, Integer
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
@@ -97,29 +97,6 @@ class InterviewSession(Base):
 
     def __repr__(self):
         return f"<InterviewSession id={self.id} role={self.target_role} score={self.score}>"
-
-
-
-
-
-# ── DailyAnalytics ────────────────────────────────────────────────────────────
-class DailyAnalytics(Base):
-    __tablename__ = "daily_analytics"
-
-    id             = Column(String, primary_key=True, default=_uuid)
-    date           = Column(Date, unique=True, nullable=False, index=True)
-    total_requests = Column(Integer, default=0)
-    total_tokens   = Column(Integer, default=0)
-    estimated_cost = Column(Float, default=0.0)
-    fallback_count = Column(Integer, default=0)
-    error_count    = Column(Integer, default=0)
-    groq_cost      = Column(Float, default=0.0)
-    nvidia_cost    = Column(Float, default=0.0)
-    google_cost    = Column(Float, default=0.0)
-    openrouter_cost = Column(Float, default=0.0)
-
-    def __repr__(self):
-        return f"<DailyAnalytics date={self.date} cost={self.estimated_cost}>"
 
 
 # ── CareerAnalysis ────────────────────────────────────────────────────────────

@@ -137,8 +137,6 @@ def call_llm(
         logger.error("All providers in fallback chain have open circuit breakers. Skipping LLM call.")
         return None
 
-    from app.core.observability import track_llm_call, increment_fallback
-
     while current_idx < len(actual_fallback_chain):
         active_provider = actual_fallback_chain[current_idx]
         cb = _get_circuit_breaker(active_provider)
@@ -168,7 +166,6 @@ def call_llm(
 
             for attempt in range(max_attempts):
                 try:
-                    start_time = time.time()
                     response_text, in_t, out_t = _dispatch(
                         active_provider,
                         system_prompt,
@@ -178,9 +175,6 @@ def call_llm(
                         json_mode=(response_model is not None),
                         max_tokens=max_tokens,
                     )
-                    latency = time.time() - start_time
-
-                    track_llm_call(active_provider, latency, in_t, out_t)
 
                     if response_model and response_text:
                         parsed = _parse_structured(response_text, response_model)
@@ -191,9 +185,6 @@ def call_llm(
                     return response_text
 
                 except Exception as exc:
-                    import traceback
-                    from app.core.observability import track_error
-
                     last_exc = exc
                     if _is_permanent_provider_error(exc):
                         logger.error(
@@ -205,10 +196,6 @@ def call_llm(
                         permanent_failure = True
                         break
 
-                    track_error(
-                        f"LLM call failed [{active_provider}] ({candidate_model}) attempt {attempt + 1}/{max_attempts}: {exc}",
-                        traceback_str=traceback.format_exc()
-                    )
                     logger.error(
                         f"LLM call failed [{active_provider}] ({candidate_model}) attempt {attempt + 1}/{max_attempts}: {exc}"
                     )
@@ -255,7 +242,6 @@ def call_llm(
         if current_idx < len(actual_fallback_chain):
             next_provider = actual_fallback_chain[current_idx]
             logger.warning(f"Falling back: {active_provider} → {next_provider}")
-            increment_fallback(active_provider, next_provider)
 
     return None
 

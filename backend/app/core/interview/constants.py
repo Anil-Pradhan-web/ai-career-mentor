@@ -85,37 +85,30 @@ ROLE_CATEGORY_CONFIG = {
     "swe": {
         "phase_2_display": "CS & Language Fundamentals",
         "phase_3_display": "Applied Coding & Algorithms",
-        "phase_8_display": "System Design & Architecture",
     },
     "data_ai": {
         "phase_2_display": "ML, SQL & Statistics Fundamentals",
         "phase_3_display": "Data / ML Modeling Challenge",
-        "phase_8_display": "ML Pipeline & Serving Architecture",
     },
     "gaming": {
         "phase_2_display": "Graphics, Physics & Game Math",
         "phase_3_display": "Real-Time Engine Challenge",
-        "phase_8_display": "Multiplayer & Game Architecture",
     },
     "infra_cloud": {
         "phase_2_display": "OS, Linux & Cloud Networking",
         "phase_3_display": "Infrastructure & CI/CD Scenario",
-        "phase_8_display": "High-Availability Cloud Architecture",
     },
     "security": {
         "phase_2_display": "AppSec, Auth & Threat Fundamentals",
         "phase_3_display": "Vulnerability & Exploitation Analysis",
-        "phase_8_display": "Zero-Trust Security Architecture",
     },
     "product_design": {
         "phase_2_display": "Product Sense & User Metrics",
         "phase_3_display": "Feature Strategy & Execution Case",
-        "phase_8_display": "Growth Loops & Ecosystem Architecture",
     },
     "specialized": {
         "phase_2_display": "Systems, Protocols & Core Mechanics",
         "phase_3_display": "Domain Engineering Challenge",
-        "phase_8_display": "Reliability & Systems Architecture",
     },
 }
 
@@ -730,33 +723,83 @@ INTERVIEW_MODES = {
     "full_mock": {
         "id": "full_mock",
         "label": "Full Realistic Mock",
-        "tag": "🎯 6 Guided Rounds (~25 mins)",
-        "description": "End-to-end hiring loop calibrated to your target company, role, seniority, and resume.",
+        "tag": "🎯 6-Question Fresher Loop",
+        "description": "Balanced 6-question fresher interview (Intro → Core CS → LeetCode Coding → Project → Role Domain → Company Domain).",
         "default_questions": 6,
-    },
-    "topic_drill": {
-        "id": "topic_drill",
-        "label": "Topic Focus Drill",
-        "tag": "🧠 5-Step Deep Dive",
-        "description": "Focused progression in one selected domain from foundations to company-scale defense.",
-        "default_questions": 5,
     },
 }
 
-TOPIC_FOCUS_OPTIONS = [
-    {"id": "dsa", "label": "Problem Solving & Coding", "desc": "Role-tailored algorithms, SQL/data coding, complexity & optimization"},
-    {"id": "system_design", "label": "System Design (HLD & LLD)", "desc": "Scalability, APIs, databases, caching & trade-offs"},
-    {"id": "behavioral", "label": "Behavioral & Leadership", "desc": "STAR methodology, conflict resolution & culture fit"},
-    {"id": "resume_deep_dive", "label": "Resume Project Grilling", "desc": "Deep technical defense of your past projects and stack"},
+
+# ─── Q2 Core CS & Q3 Coding Diversity Banks (Fresher-Level, Anti-Repetition) ─
+
+CORE_CS_QUESTION_TOPICS = [
+    # DBMS (5)
+    {"id": "dbms_acid", "subject": "DBMS", "topic": "ACID transactions and isolation basics", "prompt_hint": "Ask how database transactions ensure Atomicity and Isolation with a simple real-world example (e.g., bank transfer or order checkout)."},
+    {"id": "dbms_joins", "subject": "DBMS", "topic": "INNER JOIN vs LEFT JOIN and NULL handling", "prompt_hint": "Ask the practical difference between INNER JOIN and LEFT JOIN and what happens to unmatched rows or NULLs."},
+    {"id": "dbms_indexing", "subject": "DBMS", "topic": "B-Tree database indexing and read vs write trade-offs", "prompt_hint": "Ask why database indexes speed up SELECT queries using B-Trees and why adding indexes on every column slows INSERT/UPDATE."},
+    {"id": "dbms_normalization", "subject": "DBMS", "topic": "Normalization (1NF-3NF) vs intentional denormalization", "prompt_hint": "Ask why tables are normalized up to 3NF to prevent update anomalies and when a little denormalization helps read performance."},
+    {"id": "dbms_groupby_having", "subject": "DBMS", "topic": "SQL WHERE vs GROUP BY + HAVING and query execution order", "prompt_hint": "Ask the difference between WHERE and HAVING in SQL aggregation queries and why SQL filters rows before grouping."},
+    # OS (5)
+    {"id": "os_process_thread", "subject": "OS", "topic": "Process vs Thread and shared memory", "prompt_hint": "Ask how processes differ from threads in memory isolation, context switching cost, and communication."},
+    {"id": "os_deadlock", "subject": "OS", "topic": "Deadlock conditions and practical avoidance", "prompt_hint": "Ask what causes a deadlock between two concurrent tasks (e.g. lock ordering) and one simple way to prevent it."},
+    {"id": "os_virtual_memory", "subject": "OS", "topic": "Virtual Memory, Paging, and Page Faults", "prompt_hint": "Ask why an OS uses virtual memory and paging instead of giving processes direct physical RAM addresses."},
+    {"id": "os_mutex_semaphore", "subject": "OS", "topic": "Mutex vs Semaphore synchronization", "prompt_hint": "Ask when to use a binary Mutex versus a counting Semaphore to protect shared resources without race conditions."},
+    {"id": "os_cpu_scheduling", "subject": "OS", "topic": "CPU Scheduling (Round Robin vs SJF) and starvation", "prompt_hint": "Ask how Round Robin time-slicing ensures fairness compared to Shortest Job First and what starvation means."},
+    # Computer Networks (5)
+    {"id": "cn_tcp_udp", "subject": "Computer Networks", "topic": "TCP 3-way handshake vs UDP trade-offs", "prompt_hint": "Ask why video/gaming often prefer UDP while API/web traffic relies on TCP's handshake and reliability guarantees."},
+    {"id": "cn_browser_url", "subject": "Computer Networks", "topic": "End-to-end URL flow (DNS, TCP, TLS, HTTP)", "prompt_hint": "Ask what happens step-by-step after entering a URL in a browser: DNS lookup, TCP/TLS handshake, and HTTP request/response."},
+    {"id": "cn_http_idempotency", "subject": "Computer Networks", "topic": "HTTP methods (GET/POST/PUT/DELETE) & idempotency", "prompt_hint": "Ask the difference between POST and PUT in REST APIs, including what idempotency means when a network retry happens."},
+    {"id": "cn_jwt_sessions", "subject": "Computer Networks", "topic": "Stateless JWT tokens vs stateful server sessions", "prompt_hint": "Ask the practical trade-offs between storing session IDs in server/Redis memory versus stateless signed JWT tokens."},
+    {"id": "cn_lb_proxy", "subject": "Computer Networks", "topic": "Load Balancer vs Reverse Proxy and caching", "prompt_hint": "Ask what a reverse proxy/load balancer does in front of backend servers and how HTTP cache headers reduce server load."},
+    # OOPs & Language Internals (5)
+    {"id": "oop_polymorphism", "subject": "OOPs", "topic": "Compile-time vs Runtime Polymorphism", "prompt_hint": "Ask the difference between method overloading and method overriding with a clean practical class example."},
+    {"id": "oop_abstraction_encapsulation", "subject": "OOPs", "topic": "Abstraction vs Encapsulation", "prompt_hint": "Ask how encapsulation (hiding internal state) differs from abstraction (exposing essential behavior) in real code."},
+    {"id": "oop_composition", "subject": "OOPs", "topic": "Composition over Inheritance trade-offs", "prompt_hint": "Ask why engineers often prefer composition ('has-a') over deep inheritance chains ('is-a') as codebases grow."},
+    {"id": "oop_stack_heap", "subject": "OOPs & Runtime", "topic": "Stack vs Heap memory and object references", "prompt_hint": "Ask what goes into Stack memory vs Heap memory during function calls and how garbage collection reclaims unused objects."},
+    {"id": "oop_hash_equals", "subject": "Language Internals", "topic": "Equality vs Identity and hashing contract", "prompt_hint": "Ask the difference between value equality and reference identity (== vs is / equals vs ==) and why mutable objects break hash keys."},
+    # Data Structures & Complexity (4)
+    {"id": "ds_hashtable_collision", "subject": "DSA Foundations", "topic": "Hash Table internals & collision handling", "prompt_hint": "Ask how a hash map works internally for O(1) average lookup and how collisions are resolved via chaining or probing."},
+    {"id": "ds_array_linkedlist", "subject": "DSA Foundations", "topic": "Dynamic Array vs Linked List cache locality", "prompt_hint": "Ask why contiguous arrays/lists beat linked lists in real-world iteration speed (cache locality) despite O(n) middle inserts."},
+    {"id": "ds_recursion_stack", "subject": "DSA Foundations", "topic": "Recursion call stack vs iterative loops", "prompt_hint": "Ask how recursion uses the call stack internally, what causes a StackOverflow, and when an explicit stack loop is safer."},
+    {"id": "ds_amortized", "subject": "DSA Foundations", "topic": "Amortized O(1) dynamic array resizing", "prompt_hint": "Ask why appending to a Python list / C++ vector / Java ArrayList is amortized O(1) even though resizing copies elements."},
+    # AI & Data Basics (4)
+    {"id": "ai_overfitting", "subject": "AI / ML Basics", "topic": "Overfitting vs Underfitting & Bias-Variance", "prompt_hint": "Ask how to spot overfitting vs underfitting from training/validation curves and simple ways to reduce overfitting.", "prefer_categories": ["data_ai"]},
+    {"id": "ai_precision_recall", "subject": "AI / ML Basics", "topic": "Precision vs Recall & F1 trade-offs", "prompt_hint": "Ask when high Precision matters more than high Recall (spam filter) vs when Recall matters more (fraud/medical screening).", "prefer_categories": ["data_ai"]},
+    {"id": "ai_embeddings_similarity", "subject": "AI / ML Basics", "topic": "Vector embeddings and Cosine Similarity", "prompt_hint": "Ask how text embeddings represent semantic meaning and why cosine similarity is commonly preferred over Euclidean distance for text.", "prefer_categories": ["data_ai"]},
+    {"id": "ai_data_leakage", "subject": "AI / ML Basics", "topic": "Train/Validation/Test splits and Data Leakage", "prompt_hint": "Ask why scaling/imputation must fit only on training data before transforming validation/test splits to prevent data leakage.", "prefer_categories": ["data_ai"]},
 ]
 
-
-# ─── Backward-Compatibility Aliases ─────────────────────────────────────────
-TECHNICAL_CHALLENGE_BANKS = {}
-TECH_FUNDAMENTALS_BY_CATEGORY = {}
-SYSTEM_DESIGNS_BY_CATEGORY = {}
-COMPANY_DESIGN_SCENARIOS = {}
-PHASE_2_TOPICS = {}
-PHASE_3_NAMES = {}
-PHASE_5_NAMES = {}
-PHASE_5_FOCUS = {}
+CODING_PROBLEM_ARCHETYPES = [
+    # Sliding Window (3)
+    {"id": "sw_max_sum_k", "pattern": "Sliding Window", "problem_hint": "Fixed-size window: Given an integer array and k, find the maximum average or sum of any contiguous subarray of length k (no counting frequencies)."},
+    {"id": "sw_longest_unique_sub", "pattern": "Sliding Window", "problem_hint": "Variable-size window: Given a string, find the length of the longest substring without repeating characters using two window pointers."},
+    {"id": "sw_stock_profit", "pattern": "Greedy / Single Pass", "problem_hint": "Best Time to Buy and Sell Stock: Given daily prices, return the maximum profit from one buy followed by one future sell."},
+    # Two Pointers (4)
+    {"id": "tp_sorted_two_sum", "pattern": "Two Pointers", "problem_hint": "Sorted Two Sum: Given a sorted 1D array and target sum, use left/right pointers in O(1) extra space to find two indices/numbers summing to target."},
+    {"id": "tp_move_zeroes", "pattern": "Two Pointers (In-Place)", "problem_hint": "Move Zeroes In-Place: Shift all zeroes in an integer array to the end while preserving relative order of non-zero elements in O(1) space."},
+    {"id": "tp_valid_palindrome", "pattern": "Two Pointers (String)", "problem_hint": "Valid Palindrome: Check whether a string reads the same forward and backward after ignoring spaces/punctuation and case."},
+    {"id": "tp_merge_sorted", "pattern": "Two Pointers (Merge)", "problem_hint": "Merge Two Sorted Arrays / Lists into a single sorted sequence cleanly in O(n + m) time."},
+    # Stack & Queue (4)
+    {"id": "st_valid_parens", "pattern": "Stack", "problem_hint": "Valid Parentheses: Determine if a string containing (), {}, [] brackets is properly opened and closed in matching order."},
+    {"id": "st_min_stack", "pattern": "Stack Design", "problem_hint": "Min Stack: Design a stack supporting push, pop, top, and getMin in O(1) constant time."},
+    {"id": "st_daily_temps", "pattern": "Monotonic Stack", "problem_hint": "Next Warmer Day / Next Greater Element: Given daily temperatures, find for each day how many days until a warmer temperature."},
+    {"id": "st_remove_adjacent_dups", "pattern": "Stack (String)", "problem_hint": "Remove All Adjacent Duplicates in String: Repeatedly cancel adjacent matching characters using a stack (e.g. 'abbaca' -> 'ca')."},
+    # Binary Search (3)
+    {"id": "bs_first_last_pos", "pattern": "Binary Search", "problem_hint": "First and Last Position in Sorted Array: Find the starting and ending index of a target in a sorted array in O(log n) time."},
+    {"id": "bs_search_insert", "pattern": "Binary Search", "problem_hint": "Search Insert Position / Peak Index: Find target index or insertion position in a sorted array in O(log n) time."},
+    {"id": "bs_rotated_min", "pattern": "Binary Search", "problem_hint": "Find Minimum in Rotated Sorted Array (or search in a rotated sorted array) in O(log n) time."},
+    # Linked List & Trees (5)
+    {"id": "ll_reverse", "pattern": "Linked List", "problem_hint": "Reverse a Singly Linked List iteratively using prev/curr/next pointers (define a tiny ListNode stub)."},
+    {"id": "ll_cycle", "pattern": "Linked List (Fast/Slow)", "problem_hint": "Linked List Cycle Detection (or Middle Node): Use slow & fast pointers in O(1) space."},
+    {"id": "ll_merge_lists", "pattern": "Linked List", "problem_hint": "Merge Two Sorted Linked Lists cleanly into one sorted linked list."},
+    {"id": "tr_max_depth", "pattern": "Binary Tree (DFS/BFS)", "problem_hint": "Maximum Depth or Symmetric/Invert Binary Tree (define a small TreeNode stub and solve cleanly)."},
+    {"id": "tr_level_order", "pattern": "Binary Tree (BFS Queue)", "problem_hint": "Binary Tree Level-Order Traversal: Return node values grouped level by level using a queue."},
+    # Arrays, Prefix Sum, Intervals & Graphs/Grid (7)
+    {"id": "arr_subarray_k", "pattern": "Prefix Sum", "problem_hint": "Subarray Sum Equals K or Running Pivot Index: Use cumulative prefix sums instead of O(n^2) nested loops."},
+    {"id": "arr_product_except_self", "pattern": "Prefix & Suffix Arrays", "problem_hint": "Product of Array Except Self without using division in O(n) time."},
+    {"id": "arr_merge_intervals", "pattern": "Sorting & Intervals", "problem_hint": "Merge Overlapping Intervals: Sort time intervals by start time and merge any overlapping meeting ranges."},
+    {"id": "arr_rotate_k", "pattern": "Array Reversal", "problem_hint": "Rotate Array Right by K Steps in-place using the three-step reversal trick in O(1) extra space."},
+    {"id": "arr_missing_number", "pattern": "Math / XOR", "problem_hint": "Missing Number in [0..n] (or Find Single Unique in Sorted Duplicates via Binary Search / XOR) in O(1) space."},
+    {"id": "grid_num_islands_bfs", "pattern": "Grid DFS / BFS", "problem_hint": "Flood Fill or Count Connected Islands in a small 2D 0/1 grid using DFS or BFS."},
+    {"id": "sql_top_per_group", "pattern": "SQL Window Function", "problem_hint": "SQL / Data Query: Rank top-2 earners or latest active event per user/department using ROW_NUMBER() / DENSE_RANK().", "prefer_categories": ["data_ai"]},
+]

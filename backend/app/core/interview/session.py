@@ -1,15 +1,11 @@
-import re
 import time
-import asyncio
+from typing import Any
 from sqlalchemy.orm import Session
 from jose import jwt, JWTError
 from loguru import logger
 
 from app.models.models import User, Resume
 from app.core.security import ALGORITHM, SECRET_KEY
-from app.core.config import settings
-from app.core.interview.llm import _get_openai_client
-from app.core.observability import track_llm_call
 
 
 # Active session cache map
@@ -31,17 +27,55 @@ def _purge_stale_sessions():
 
 
 def _get_user_from_token(token: str | None, db: Session) -> User | None:
-    """Decode JWT token and retrieve the user."""
+    """Decode JWT access token and retrieve the user (rejecting refresh tokens)."""
     if not token:
         return None
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        if payload.get("type") == "refresh":
+            return None
         user_id = payload.get("sub")
     except JWTError:
         return None
     if not user_id:
         return None
     return db.query(User).filter(User.id == user_id).first()
+
+
+def extract_session_meta(chat_history: list | None) -> dict[str, Any]:
+    """Extract persisted interview metadata envelope from chat_history JSON if present."""
+    if not isinstance(chat_history, list):
+        return {}
+    for entry in chat_history:
+        if isinstance(entry, dict) and entry.get("role") == "system" and entry.get("type") == "session_meta":
+            return dict(entry)
+    return {}
+
+
+def upsert_session_meta(chat_history: list | None, meta: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return a fresh chat_history list with an updated system session_meta entry at index 0."""
+    body = [
+        dict(entry)
+        for entry in (chat_history or [])
+        if isinstance(entry, dict) and entry.get("type") != "session_meta"
+    ]
+    meta_entry = {
+        **meta,
+        "role": "system",
+        "type": "session_meta",
+    }
+    return [meta_entry] + body
+
+
+def visible_chat_history(chat_history: list | None) -> list[dict[str, Any]]:
+    """Return user/interviewer frames from chat_history, excluding internal session_meta."""
+    if not isinstance(chat_history, list):
+        return []
+    return [
+        entry
+        for entry in chat_history
+        if isinstance(entry, dict) and entry.get("type") != "session_meta"
+    ]
 
 
 def build_compressed_resume_summary(resume: Resume | None, current_user: User, candidate_name: str | None = None) -> str:
@@ -81,116 +115,4 @@ def build_compressed_resume_summary(resume: Resume | None, current_user: User, c
         f"COMPRESSED EXPERIENCE & PROJECTS:\n"
         f"{projects_summary}"
     )
-
-
-async def _update_rolling_memory(current_memory: str, last_candidate_msg: str, last_interviewer_msg: str, provider: str = "groq") -> str:
-    """Invokes LLM in the background to update JSON metrics regarding candidate performance."""
-    prompt = (
-        "You are an AI tracking candidate performance. Update the candidate profile JSON based on the latest exchange.\n"
-        "Output ONLY valid JSON:\n"
-        '{"weak_areas": [], "strong_areas": [], "communication_score": 0}'
-    )
-    user_content = f"CURRENT MEMORY: {current_memory}\nINTERVIEWER: {last_interviewer_msg}\nCANDIDATE: {last_candidate_msg}"
-    
-    from app.core.llm_config import parse_model_candidates
-    providers_to_try = ["groq", "google"]
-    last_err = None
-    
-    for active_provider in providers_to_try:
-        raw_spec = settings.GOOGLE_MODEL if active_provider in ("google", "gemini") else settings.GROQ_MODEL
-        for model_name in (parse_model_candidates(raw_spec) or [raw_spec]):
-            try:
-                client = _get_openai_client(active_provider)
-                start_time = time.time()
-                # Use async client directly — no event loop blocking
-                resp = await client.chat.completions.create(
-                    model=model_name,
-                    messages=[{"role": "system", "content": prompt}, {"role": "user", "content": user_content}],
-                    response_format={"type": "json_object"},
-                    temperature=0.3
-                )
-                latency = time.time() - start_time
-                
-                output_content = resp.choices[0].message.content or ""
-                input_tokens = (len(prompt) + len(user_content)) // 4
-                output_tokens = len(output_content) // 4
-                try:
-                    track_llm_call(active_provider, latency, input_tokens, output_tokens)
-                except Exception as e:
-                    logger.warning(f"Failed to track rolling memory LLM call: {e}")
-                    
-                return output_content or current_memory
-            except Exception as e:
-                logger.warning(f"Interview rolling memory update failed with provider {active_provider} ({model_name}): {e}")
-                last_err = e
-                msg_lower = str(e).lower()
-                if any(tok in msg_lower for tok in ("404", "model_not_found", "unavailable for free", "429", "rate")):
-                    continue
-                break
-            
-    logger.error(f"All providers failed for interview rolling memory update. Last error: {last_err}")
-    return current_memory
-
-
-
-def _extract_interview_score(msg_content: str) -> float:
-    """Normalize final interview scores to a 0-100 scale using robust parsing rules."""
-    if not msg_content:
-        return 75.0
-
-    # 0. Clean markdown formatting (strip *, _, #, `) to avoid regex boundary mismatch
-    clean_text = re.sub(r'[*_#`]', '', msg_content)
-
-    # 1. Custom Overall Score with denominator (e.g. OVERALL SCORE: 85/100, OVERALL SCORE : 85 / 100)
-    match_overall = re.search(r'OVERALL\s+SCORE\s*:\s*(\d+(?:\.\d+)?)\s*/\s*(\d+)', clean_text, re.IGNORECASE)
-    if match_overall:
-        score = float(match_overall.group(1))
-        denom = float(match_overall.group(2))
-        if denom > 0:
-            return round((score / denom) * 100, 1)
-
-    # 2. Overall Score without denominator (e.g. OVERALL SCORE: 85, OVERALL SCORE : 92)
-    match_overall_single = re.search(r'OVERALL\s+SCORE\s*:\s*(\d+(?:\.\d+)?)', clean_text, re.IGNORECASE)
-    if match_overall_single:
-        val = float(match_overall_single.group(1))
-        if 0 <= val <= 100:
-            return round(val, 1)
-
-    # 3. Ratios with common denominators (e.g. 85/100, 45/50, 9/10)
-    for pattern, denom in [
-        (r'(\d+(?:\.\d+)?)\s*/\s*100', 100),
-        (r'(\d+(?:\.\d+)?)\s*/\s*70', 70),
-        (r'(\d+(?:\.\d+)?)\s*/\s*50', 50),
-        (r'(\d+(?:\.\d+)?)\s*/\s*10', 10)
-    ]:
-        m = re.search(pattern, clean_text)
-        if m:
-            return round((float(m.group(1)) / denom) * 100, 1)
-
-    # 4. Percentages (e.g., "85%" or "90 percent")
-    match_pct = re.search(r'(\d+(?:\.\d+)?)\s*(?:%|percent)', clean_text, re.IGNORECASE)
-    if match_pct:
-        val = float(match_pct.group(1))
-        if 0 <= val <= 100:
-            return round(val, 1)
-
-    # 5. Arbitrary ratios (e.g., 42/60, 30/40)
-    match_ratio = re.search(r'(\d+(?:\.\d+)?)\s*/\s*(\d+)', clean_text)
-    if match_ratio:
-        score = float(match_ratio.group(1))
-        denom = float(match_ratio.group(2))
-        if denom > 0 and score <= denom:
-            return round((score / denom) * 100, 1)
-
-    # 6. Raw scores/ratings (e.g., "Score: 8.5" or "Rating: 75")
-    match_raw = re.search(r'(?:score|rating|mark|grade)\s*:\s*([\d.]+)', clean_text, re.IGNORECASE)
-    if match_raw:
-        val = float(match_raw.group(1))
-        if 0 <= val <= 10:
-            return round(val * 10, 1)
-        elif 10 < val <= 100:
-            return round(val, 1)
-
-    # Default fallback
-    return 75.0
 

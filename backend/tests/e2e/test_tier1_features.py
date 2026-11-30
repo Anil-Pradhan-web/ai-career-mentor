@@ -2,7 +2,7 @@
 Tier 1: Feature Coverage & API Contracts (Opaque-Box E2E Tests).
 
 Verifies the primary behavior (happy paths and core isolated functionality)
-across all 8 vertical feature slices:
+across all 7 vertical feature slices:
   1. Auth Slice (≥6 tests)
   2. Resume Slice (≥5 tests)
   3. Roadmap Slice (≥6 tests)
@@ -10,9 +10,8 @@ across all 8 vertical feature slices:
   5. LinkedIn Slice (≥5 tests)
   6. Interview Slice (≥5 tests)
   7. User Slice (≥5 tests)
-  8. Admin Slice (≥5 tests)
 
-Total: ≥42 tests.
+Total: ≥37 tests.
 """
 import uuid
 import pytest
@@ -489,18 +488,16 @@ class TestInterviewSlice:
         assert "Interview not found" in response.json()["detail"]
 
     def test_interview_curated_company_profiles_and_constants(self):
-        from app.core.interview.constants import COMPANY_PROFILES, COMPANY_PROFILE_BY_NAME, INTERVIEW_MODES, TOPIC_FOCUS_OPTIONS
+        from app.core.interview.constants import COMPANY_PROFILES, COMPANY_PROFILE_BY_NAME, INTERVIEW_MODES
         assert len(COMPANY_PROFILES) == 100
         assert len(COMPANY_PROFILE_BY_NAME) == 100
         assert all(c.get("domain") and c.get("interviewStyle") for c in COMPANY_PROFILES)
         assert any(c["name"] == "Google" for c in COMPANY_PROFILES)
         assert any(c["name"] == "Amazon" for c in COMPANY_PROFILES)
         assert "quick_drill" not in INTERVIEW_MODES
+        assert "topic_drill" not in INTERVIEW_MODES
         assert "full_mock" in INTERVIEW_MODES
-        assert "topic_drill" in INTERVIEW_MODES
         assert INTERVIEW_MODES["full_mock"]["default_questions"] == 6
-        assert INTERVIEW_MODES["topic_drill"]["default_questions"] == 5
-        assert {t["id"] for t in TOPIC_FOCUS_OPTIONS} == {"dsa", "system_design", "behavioral", "resume_deep_dive"}
 
     def test_interview_session_persistence_and_retrieval(self, client, register_user, db):
         user = register_user()
@@ -611,45 +608,27 @@ class TestUserSlice:
         assert "gapBlockDays" in data
         assert data["gapBlockDays"]["interview"] >= 1
 
+    def test_user_stats_today_action_count_persists_from_activity_log(self, client, register_user, db):
+        user = register_user()
+        from datetime import datetime, timezone
+        from app.models.models import User
+        from app.core.rate_limit import reset_in_memory_fallbacks
 
-# ─────────────────────────────────────────────────────────────────────────────
-# 8. Admin Slice Tests (≥5 tests)
-# ─────────────────────────────────────────────────────────────────────────────
+        u = db.query(User).filter(User.email == user["email"]).first()
+        db.add(ActivityLog(
+            user_id=u.id,
+            action="Started Mock Interview for Software Engineer",
+            feature="interview",
+            created_at=datetime.now(timezone.utc),
+        ))
+        db.commit()
 
-class TestAdminSlice:
-    def test_admin_metrics_non_admin_forbidden(self, client, register_user):
-        user = register_user(email="regular-candidate@example.com")
-        response = client.get("/admin/metrics", headers=user["headers"])
-        assert response.status_code == 403
-        assert "Admin access required" in response.json()["detail"]
+        # Simulate server restart wiping volatile in-memory rate-limit counters
+        reset_in_memory_fallbacks()
 
-    def test_admin_metrics_unauthenticated_rejected(self, client):
-        response = client.get("/admin/metrics")
-        assert response.status_code == 401
-
-    def test_admin_metrics_success_for_admin_user(self, client, register_admin):
-        admin = register_admin()
-        response = client.get("/admin/metrics", headers=admin["headers"])
+        response = client.get("/user/stats", headers=user["headers"])
         assert response.status_code == 200
         data = response.json()
-        assert "active_users" in data
-        assert "total_users" in data
-        assert "latencies" in data
-        assert "system_totals" in data
-        assert "settings" in data
-        assert "total_resumes" in data["system_totals"]
-        assert "total_interviews" in data["system_totals"]
-        assert "total_roadmaps" in data["system_totals"]
-
-    def test_admin_prometheus_access_unauthorized(self, client):
-        response = client.get("/admin/prometheus-metrics")
-        # Should reject without bearer token or scraper token
-        assert response.status_code in (401, 403)
-
-    def test_admin_prometheus_access_with_admin_token(self, client, register_admin):
-        admin = register_admin()
-        response = client.get("/admin/prometheus-metrics", headers=admin["headers"])
-        assert response.status_code == 200
-        assert "text/plain" in response.headers.get("content-type", "")
-        # Prometheus format contains metric names
-        assert "# HELP" in response.text or "# TYPE" in response.text or len(response.text) > 0
+        assert data["todayActionCount"] >= 1
+        assert data["weeklyActivity"][-1]["actions"] >= 1
+        assert data["activityLog"][0]["time"].endswith("Z")

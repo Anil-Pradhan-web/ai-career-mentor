@@ -17,15 +17,13 @@ from app.core.interview.schemas import _coerce_string_list, _coerce_score
 def build_structured_feedback_prompt(
     role: str,
     company: str,
-    interview_type: str = "technical",
-    role_level: str = "fresher",
     total_questions: int = 6,
 ) -> str:
     """System prompt for the 360-degree JSON evaluation report."""
-    rubric = build_scoring_rubric(role, interview_type, role_level)
+    rubric = build_scoring_rubric(role)
     return (
-        f"You are the Senior Hiring Committee and Staff Technical Director at {company}.\n"
-        f"Role: {role} ({role_level.capitalize()} level) | Interview: {interview_type.upper()}\n\n"
+        f"You are the Hiring Committee evaluating a fresher candidate at {company}.\n"
+        f"Role: {role} (Fresher level)\n\n"
         f"SCORING RUBRIC:\n{rubric}\n\n"
         "Your task: produce an objective, accuracy-grounded 360-degree candidate evaluation scorecard based STRICTLY on the interview transcript and `phase_evaluations` evidence.\n"
         "ACCURACY RULES:\n"
@@ -43,16 +41,16 @@ def build_structured_feedback_prompt(
         '    "communication": 88.0,\n'
         '    "culture_fit": 82.0\n'
         "  },\n"
-        '  "strengths": ["Max 4 specific strengths demonstrated"],\n'
-        '  "improvements": ["Max 4 critical gaps or growth opportunities"],\n'
-        '  "advice": ["Max 3 high-yield actionable study topics or practical exercises"],\n'
+        '  "strengths": ["Max 3 concise strengths demonstrated"],\n'
+        '  "improvements": ["Max 3 concise growth areas"],\n'
+        '  "advice": ["Max 2 concise high-yield study topics"],\n'
         '  "question_reviews": [\n'
         '    {\n'
         '      "question_number": 1,\n'
-        '      "question": "Summary of question asked",\n'
+        '      "question": "Short summary of question asked",\n'
         '      "score": 85.0,\n'
-        '      "candidate_takeaway": "What the candidate answered well or missed",\n'
-        '      "gold_standard_answer": "How an elite Staff Engineer would answer this question with technical precision and trade-offs"\n'
+        '      "candidate_takeaway": "1 concise sentence on what candidate answered well or missed",\n'
+        '      "gold_standard_answer": "1-2 concise fresher-friendly sentences summarizing the ideal approach"\n'
         "    }\n"
         "  ]\n"
         "}"
