@@ -5,6 +5,7 @@
 # Environment & Secrets (NEVER commit these!)
 .env
 *.env
+.env.production
 
 # Python
 __pycache__/

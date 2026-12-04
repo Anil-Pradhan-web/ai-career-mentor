@@ -1,5 +1,4 @@
 # Copyright (c) 2026 Anil Pradhan. All rights reserved.
-import os
 from fastapi import Request
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -35,23 +34,25 @@ def get_real_client_ip(request: Request) -> str:
         return "127.0.0.1"
 
 
-# Default limits across endpoints
-_limit_rules = ["100000/day"] if settings.DEBUG else ["10000/day", "1000/hour"]
-_redis_url = os.getenv("REDIS_URL", "memory://")
-
-# Force in-memory rate limiting in local development to avoid slow/unstable external network queries
-if settings.DEBUG or os.getenv("APP_ENV") == "development" or not _redis_url:
-    _redis_url = "memory://"
-else:
-    # Test Redis connectivity safely; fallback to memory:// if unavailable
+def resolve_rate_limit_storage_uri(cfg=settings) -> str:
+    """Resolve SlowAPI storage URI from validated settings with safe dev/fallback handling."""
+    redis_url = (cfg.REDIS_URL or "").strip()
+    if cfg.DEBUG or cfg.APP_ENV in ("development", "test", "testing") or not redis_url:
+        return "memory://"
     try:
         import redis
-        _test_client = redis.from_url(_redis_url, socket_connect_timeout=2, socket_timeout=2)
-        _test_client.ping()
+        test_client = redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
+        test_client.ping()
         logger.info("[limiter] SlowAPI successfully connected to Redis storage.")
+        return redis_url
     except Exception as e:
         logger.warning(f"[limiter] Redis rate limiting storage unavailable ({e}). Falling back to memory://")
-        _redis_url = "memory://"
+        return "memory://"
+
+
+# Default limits across endpoints
+_limit_rules = ["100000/day"] if settings.DEBUG else ["10000/day", "1000/hour"]
+_redis_url = resolve_rate_limit_storage_uri(settings)
 
 # Standard rate limit decorator presets
 AUTH_RATE_LIMIT = "15/minute"

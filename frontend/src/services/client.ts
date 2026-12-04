@@ -71,7 +71,23 @@ const refreshAccessToken = async (refreshToken: string): Promise<string> => {
 client.interceptors.response.use(
     (response) => response,
     async (error) => {
-        const url = error.config?.url || "";
+        const originalRequest = error.config as any;
+        const method = (originalRequest?.method || "").toLowerCase();
+        const status = error.response?.status;
+        const isTransientColdStart =
+            method === "get" &&
+            originalRequest &&
+            !originalRequest._coldStartRetried &&
+            error.code !== "ERR_CANCELED" &&
+            (!error.response || status === 502 || status === 503 || status === 504);
+
+        if (isTransientColdStart) {
+            originalRequest._coldStartRetried = true;
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            return client(originalRequest);
+        }
+
+        const url = originalRequest?.url || "";
         if (error.response?.status === 429) {
             const detail = error.response?.data?.detail || "Daily limit reached. Try again tomorrow.";
             toast.error(`🚫 ${detail}`, {
