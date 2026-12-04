@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 import time
-import httpx
+import openai
 from loguru import logger
 from starlette.websockets import WebSocket, WebSocketState
 from openai import AsyncOpenAI
@@ -33,10 +33,12 @@ def _get_openai_client(provider: str = "groq") -> AsyncOpenAI:
     cache_key = (norm, api_key, base_url)
     client = _openai_clients.get(cache_key)
     if client is None:
+        timeout_cls = getattr(openai, "Timeout", None)
+        client_timeout = timeout_cls(45.0, connect=8.0) if timeout_cls is not None else 45.0
         client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
-            timeout=httpx.Timeout(45.0, connect=8.0),
+            timeout=client_timeout,
         )
         _openai_clients[cache_key] = client
     return client

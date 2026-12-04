@@ -23,7 +23,12 @@ from app.core.interview.feedback import (
     verdict_from_score,
 )
 from app.core.interview.guardrails import strip_markdown
-from app.core.interview.llm import _extra_body_for_model, _is_rate_limit_error, _is_retryable_model_error
+from app.core.interview.llm import (
+    _extra_body_for_model,
+    _get_openai_client,
+    _is_rate_limit_error,
+    _is_retryable_model_error,
+)
 from app.core.interview.memory import reset_profile, update_candidate_profile
 from app.core.interview.prompts import (
     build_challenge_brief_prompt,
@@ -181,6 +186,18 @@ class TestEvaluationMemoryAndScoring:
         assert _extra_body_for_model("google", "gemini-2.5-flash") is None
         assert _is_rate_limit_error(ValueError("Failed to generate JSON")) is False
         assert _is_retryable_model_error(ValueError("Error code: 400 - json_validate_failed: max completion tokens reached")) is True
+
+    def test_get_openai_client_constructs_with_compatible_timeout(self, monkeypatch):
+        monkeypatch.setattr("app.core.interview.llm._openai_clients", {})
+        monkeypatch.setattr("app.core.config.settings.GROQ_API_KEY", "test-groq-key")
+        monkeypatch.setattr("app.core.config.settings.GOOGLE_API_KEY", "test-google-key")
+
+        groq_client = _get_openai_client("groq")
+        google_client = _get_openai_client("google")
+        assert groq_client is _get_openai_client("groq")
+        assert google_client is _get_openai_client("gemini")
+        assert groq_client.timeout is not None
+        assert google_client.timeout is not None
     def test_rule_based_evaluation_penalizes_stub_skip_and_blank(self):
         for bad in ("", "   ", "Anil", "My name is Rahul", "def solution(): pass", "# Write your solution code here\ndef solution():\n    pass", "i dont know skip"):
             ev = _rule_based_evaluation("Introduce yourself, background, and favorite technical skills.", bad)
