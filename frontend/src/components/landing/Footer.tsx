@@ -20,10 +20,9 @@ export default function Footer() {
               </span>
             </Link>
             <span className="text-slate-600 text-xs">·</span>
-            <div className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span className="text-[10px] font-medium text-emerald-400 uppercase tracking-wider">All Systems Operational</span>
-            </div>
+            <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
+              Multi-Agent Career Platform
+            </span>
           </div>
 
           {/* Center: Links */}

@@ -1,6 +1,4 @@
-"use client";
-
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { FeaturedPostDraft, LinkedInStrategy } from "@/types";
 import { Briefcase, Award, Zap, FileText, Check, Copy, Send, Sparkles, TrendingUp, Hash } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -33,11 +31,24 @@ export default function LinkedInPanel({ strategy }: Props) {
     const [copiedPost, setCopiedPost] = useState(false);
     const [copiedBio, setCopiedBio] = useState(false);
     const [copiedHeadlineIdx, setCopiedHeadlineIdx] = useState<number | null>(null);
+    const timerRefs = useRef<Record<string, number | null>>({});
+
+    useEffect(() => {
+        setSelectedTemplate(0);
+    }, [strategy]);
+
+    useEffect(() => {
+        return () => {
+            Object.values(timerRefs.current).forEach((t) => {
+                if (t !== null) window.clearTimeout(t);
+            });
+        };
+    }, []);
 
     if (!strategy) return null;
 
-    const outreachTemplates = strategy.outreach_templates || [];
-    const currentTemplate = outreachTemplates[selectedTemplate];
+    const outreachTemplates = Array.isArray(strategy.outreach_templates) ? strategy.outreach_templates : [];
+    const currentTemplate = outreachTemplates[selectedTemplate] || outreachTemplates[0];
     const postDraft = strategy.featured_post_draft;
     const postDraftText = resolvePostText(postDraft);
     const isStructuredDraft = Boolean(
@@ -46,45 +57,80 @@ export default function LinkedInPanel({ strategy }: Props) {
         !postDraft.full_formatted_post &&
         (postDraft.hook || postDraft.problem || postDraft.stack_and_architecture || postDraft.results_and_metrics || postDraft.call_to_action)
     );
-    const atsKeywords = strategy.ats_keywords_to_inject || [];
-    const searchTrends = strategy.recruiter_search_trends || [];
+    const atsKeywords = Array.isArray(strategy.ats_keywords_to_inject) ? strategy.ats_keywords_to_inject : [];
+    const searchTrends = Array.isArray(strategy.recruiter_search_trends) ? strategy.recruiter_search_trends : [];
+
+    const copyWithFeedback = async (
+        key: string,
+        text: string,
+        onDone: () => void,
+        onReset: () => void,
+        successMessage: string,
+        duration = 2000
+    ) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            onDone();
+            toast.success(successMessage);
+            const prevTimer = timerRefs.current[key];
+            if (prevTimer !== null && prevTimer !== undefined) {
+                window.clearTimeout(prevTimer);
+            }
+            timerRefs.current[key] = window.setTimeout(onReset, duration);
+        } catch {
+            toast.error("Clipboard access denied.");
+        }
+    };
 
     const copyHeadline = (text: string, idx: number) => {
-        navigator.clipboard.writeText(text);
-        setCopiedHeadlineIdx(idx);
-        toast.success("Headline copied!");
-        setTimeout(() => setCopiedHeadlineIdx(null), 1800);
+        copyWithFeedback(
+            "headline",
+            text,
+            () => setCopiedHeadlineIdx(idx),
+            () => setCopiedHeadlineIdx(null),
+            "Headline copied!",
+            1800
+        );
     };
 
     const copyOutreach = () => {
         if (!currentTemplate) return;
         const text = `Subject: ${currentTemplate.subject}\n\n${currentTemplate.message}`;
-        navigator.clipboard.writeText(text);
-        setCopiedTemplate(true);
-        toast.success("Outreach DM copied to clipboard!");
-        setTimeout(() => setCopiedTemplate(false), 2000);
+        copyWithFeedback(
+            "template",
+            text,
+            () => setCopiedTemplate(true),
+            () => setCopiedTemplate(false),
+            "Outreach DM copied to clipboard!"
+        );
     };
 
     const copyPost = () => {
         if (!postDraftText) return;
-        navigator.clipboard.writeText(postDraftText);
-        setCopiedPost(true);
-        toast.success("Viral post draft copied to clipboard!");
-        setTimeout(() => setCopiedPost(false), 2000);
+        copyWithFeedback(
+            "post",
+            postDraftText,
+            () => setCopiedPost(true),
+            () => setCopiedPost(false),
+            "Viral post draft copied to clipboard!"
+        );
     };
 
     const copyBio = () => {
         if (!strategy.about_section) return;
-        navigator.clipboard.writeText(strategy.about_section);
-        setCopiedBio(true);
-        toast.success("About bio copied to clipboard!");
-        setTimeout(() => setCopiedBio(false), 2000);
+        copyWithFeedback(
+            "bio",
+            strategy.about_section,
+            () => setCopiedBio(true),
+            () => setCopiedBio(false),
+            "About bio copied to clipboard!"
+        );
     };
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: "24px" }} className="animate-fade-up">
             {/* Headlines & Demanding Skills Grid */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "24px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: "24px" }}>
                 {/* Headlines */}
                 <div className="glass" style={{ padding: "28px", borderRadius: "var(--radius-xl)" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "20px" }}>
@@ -101,6 +147,7 @@ export default function LinkedInPanel({ strategy }: Props) {
                                     type="button"
                                     onClick={() => copyHeadline(h, i)}
                                     title="Copy headline"
+                                    aria-label={`Copy headline ${i + 1}`}
                                     className="btn btn-ghost btn-icon"
                                     style={{ width: "28px", height: "28px", padding: "4px", flexShrink: 0 }}
                                 >
@@ -179,6 +226,7 @@ export default function LinkedInPanel({ strategy }: Props) {
                                 <button
                                     key={idx}
                                     type="button"
+                                    aria-pressed={selectedTemplate === idx}
                                     onClick={() => setSelectedTemplate(idx)}
                                     style={{
                                         padding: "6px 14px",
@@ -298,7 +346,7 @@ export default function LinkedInPanel({ strategy }: Props) {
 
             {/* Profile Optimization & Search Visibility Signals */}
             {(strategy.profile_density_advice || searchTrends.length > 0) && (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "20px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "20px" }}>
                     {strategy.profile_density_advice && (
                         <div className="glass" style={{ padding: "24px", borderRadius: "var(--radius-xl)" }}>
                             <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }}>

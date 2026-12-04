@@ -1,8 +1,6 @@
-"use client";
-
-import React, { useState, useEffect, useRef } from "react";
-import { Target, Building2, Sparkles, Loader2, Play, Search, ChevronDown, ChevronUp } from "lucide-react";
-import { getMarketConfig } from "@/services/api";
+import React, { useCallback, useState, useEffect, useRef } from "react";
+import { Target, Building2, Sparkles, Loader2, Play, Search, ChevronDown, ChevronUp, AlertCircle, RotateCcw } from "lucide-react";
+import { getMarketConfig, getUserStats } from "@/services/api";
 
 interface Props {
     onStart: (role: string, company: any) => void;
@@ -11,19 +9,48 @@ interface Props {
 
 export default function InterviewWizard({ onStart, loading }: Props) {
     const [config, setConfig] = useState<any>(null);
+    const [configError, setConfigError] = useState<string | null>(null);
     const [role, setRole] = useState("");
     const [company, setCompany] = useState<any>(null);
     const [isOpen, setIsOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
     const dropdownRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        getMarketConfig().then(data => {
-            setConfig(data);
-            if (data.roles?.length) setRole(data.roles[0]);
-            if (data.companies?.length) setCompany(data.companies[0]);
-        }).catch(console.error);
+    const loadWizardConfig = useCallback((isCancelled: () => boolean = () => false) => {
+        setConfigError(null);
+        Promise.allSettled([getMarketConfig(), getUserStats()]).then(([cfgRes, statsRes]) => {
+            if (isCancelled()) return;
+            if (cfgRes.status !== "fulfilled" || !cfgRes.value) {
+                setConfigError("Could not load interview roles and company profiles.");
+                return;
+            }
+            const data = cfgRes.value;
+            const rolesList: string[] = Array.isArray(data.roles) ? data.roles : [];
+            const companiesList: any[] = Array.isArray(data.companies) ? data.companies : [];
+            const resumeRole =
+                statsRes.status === "fulfilled"
+                    ? statsRes.value?.lastResumeAnalysis?.target_role || statsRes.value?.lastResumeAnalysis?.analysis?.target_role
+                    : null;
+
+            setConfig({ ...data, roles: rolesList, companies: companiesList });
+            if (resumeRole) {
+                setRole(resumeRole);
+            } else if (rolesList.length > 0) {
+                setRole(rolesList[0]);
+            }
+            if (companiesList.length > 0) {
+                setCompany(companiesList[0]);
+            }
+        });
     }, []);
+
+    useEffect(() => {
+        let cancelled = false;
+        loadWizardConfig(() => cancelled);
+        return () => {
+            cancelled = true;
+        };
+    }, [loadWizardConfig]);
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -31,11 +58,37 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                 setIsOpen(false);
             }
         };
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape") {
+                setIsOpen(false);
+            }
+        };
         document.addEventListener("mousedown", handleClickOutside);
+        document.addEventListener("keydown", handleKeyDown);
         return () => {
             document.removeEventListener("mousedown", handleClickOutside);
+            document.removeEventListener("keydown", handleKeyDown);
         };
     }, []);
+
+    if (configError) {
+        return (
+            <div className="max-w-lg mx-auto p-6 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-center space-y-3">
+                <div className="w-10 h-10 rounded-full bg-rose-500/15 text-rose-400 flex items-center justify-center mx-auto">
+                    <AlertCircle size={20} />
+                </div>
+                <h2 className="text-base font-semibold text-slate-100">Setup Unavailable</h2>
+                <p className="text-xs text-slate-300">{configError}</p>
+                <button
+                    type="button"
+                    onClick={() => loadWizardConfig()}
+                    className="btn btn-primary btn-sm"
+                >
+                    <RotateCcw size={13} /> Retry
+                </button>
+            </div>
+        );
+    }
 
     if (!config) {
         return (
@@ -45,9 +98,11 @@ export default function InterviewWizard({ onStart, loading }: Props) {
         );
     }
 
+    const rolesList: string[] = Array.isArray(config.roles) ? config.roles : [];
+    const companiesList: any[] = Array.isArray(config.companies) ? config.companies : [];
     const filteredCompanies = searchQuery.trim() === ""
-        ? config.companies
-        : config.companies.filter((c: any) => {
+        ? companiesList
+        : companiesList.filter((c: any) => {
             const q = searchQuery.toLowerCase();
             return c.name.toLowerCase().includes(q) || (c.domain && c.domain.toLowerCase().includes(q));
         });
@@ -102,30 +157,38 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                 <div className="flex flex-col" style={{ gap: "20px" }}>
                     {/* Role */}
                     <div>
-                        <label className="text-label" style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
+                        <label htmlFor="interview-role-select" className="text-label" style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
                             <Target size={13} style={{ color: "var(--brand)" }} /> Target Role
                         </label>
                         <select
+                            id="interview-role-select"
                             value={role}
                             onChange={(e) => setRole(e.target.value)}
                             className="input"
                             style={{ padding: "11px 14px", fontSize: "0.875rem", cursor: "pointer" }}
                         >
-                            {config.roles.map((r: string) => <option key={r} value={r}>{r}</option>)}
+                            {role && !rolesList.includes(role) && (
+                                <option value={role}>{role} (From Resume)</option>
+                            )}
+                            {rolesList.map((r: string) => <option key={r} value={r}>{r}</option>)}
                         </select>
                     </div>
 
                     {/* Company Dropdown */}
                     <div style={{ position: "relative" }} ref={dropdownRef}>
-                        <label className="text-label" style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
+                        <label htmlFor="interview-company-trigger" className="text-label" style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
                             <Building2 size={13} style={{ color: "var(--accent-cyan)" }} /> Target Company
                         </label>
-                        <div
+                        <button
+                            id="interview-company-trigger"
+                            type="button"
+                            aria-haspopup="listbox"
+                            aria-expanded={isOpen}
                             onClick={() => setIsOpen(!isOpen)}
                             className="input"
                             style={{
                                 padding: "11px 14px", cursor: "pointer", display: "flex",
-                                justifyContent: "space-between", alignItems: "center"
+                                justifyContent: "space-between", alignItems: "center", textAlign: "left"
                             }}
                         >
                             <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
@@ -139,11 +202,12 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                                 )}
                             </div>
                             {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                        </div>
+                        </button>
 
                         {isOpen && (
                             <div
-                                data-lenis-prevent
+                                role="listbox"
+                                aria-label="Target Company Options"
                                 onWheel={(e) => e.stopPropagation()}
                                 style={{
                                     position: "absolute", top: "100%", left: 0, right: 0, marginTop: "6px",
@@ -158,6 +222,7 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                                         <Search size={14} style={{ position: "absolute", left: "10px", top: "10px", color: "var(--fg-muted)" }} />
                                         <input
                                             type="text"
+                                            aria-label="Search companies"
                                             value={searchQuery}
                                             onChange={(e) => setSearchQuery(e.target.value)}
                                             placeholder="Search companies..."
@@ -176,14 +241,18 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                                                 {getTierLabel(tier)}
                                             </div>
                                             {comps.map((c: any) => (
-                                                <div
+                                                <button
                                                     key={c.name}
+                                                    type="button"
+                                                    role="option"
+                                                    aria-selected={company?.name === c.name}
                                                     onClick={() => {
                                                         setCompany(c);
                                                         setIsOpen(false);
                                                         setSearchQuery("");
                                                     }}
                                                     style={{
+                                                        width: "100%", border: "none", textAlign: "left",
                                                         padding: "8px 12px", borderRadius: "6px", cursor: "pointer",
                                                         display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px",
                                                         fontSize: "0.85rem", color: company?.name === c.name ? "var(--brand)" : "var(--fg-primary)",
@@ -206,7 +275,7 @@ export default function InterviewWizard({ onStart, loading }: Props) {
                                                             {c.domain}
                                                         </span>
                                                     )}
-                                                </div>
+                                                </button>
                                             ))}
                                         </div>
                                     ))

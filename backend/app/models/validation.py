@@ -21,26 +21,8 @@ class ResumeAnalysisModel(BaseModel):
     ats_score: int = Field(ge=0, le=100)
     ats_score_breakdown: Dict[str, int]
     rag_benchmarks: Optional[Dict[str, Any]] = None
-    bullet_improvements: List[Dict[str, str]] = []
     prioritized_gaps: Dict[str, List[str]] = Field(default_factory=lambda: {"critical": [], "differentiators": [], "bonus": []})
     recruiter_pitch: Optional[str] = ""
-
-    @field_validator("bullet_improvements", mode="before")
-    @classmethod
-    def normalise_bullet_improvements(cls, v: Any) -> List[Dict[str, str]]:
-        if not isinstance(v, list):
-            return []
-        res = []
-        for item in v:
-            if isinstance(item, dict):
-                res.append({
-                    "original": str(item.get("original") or ""),
-                    "improved": str(item.get("improved") or item.get("rewritten") or ""),
-                    "reason": str(item.get("reason") or item.get("impact") or ""),
-                })
-            elif isinstance(item, str):
-                res.append({"original": item, "improved": item, "reason": "Enhanced with action verbs and metrics."})
-        return res
 
     @field_validator("prioritized_gaps", mode="before")
     @classmethod

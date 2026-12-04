@@ -1,8 +1,7 @@
-"use client";
-
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Menu, X, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
+import { useAuth } from "@/context/AuthContext";
 
 const navLinks = [
   { label: "Features", href: "#features" },
@@ -12,11 +11,7 @@ const navLinks = [
 
 export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-
-  useEffect(() => {
-    setIsAuthenticated(!!localStorage.getItem("token"));
-  }, []);
+  const { isAuthenticated } = useAuth();
 
   const handleNavClick = (href: string) => {
     setMenuOpen(false);
@@ -30,7 +25,7 @@ export default function Navbar() {
         {/* Brand Logo & Name */}
         <Link
           to="/"
-          className="flex items-center gap-2.5 text-decoration-none group shrink-0"
+          className="flex items-center gap-2.5 no-underline group shrink-0"
         >
           <img
             src="/icon.svg"
@@ -62,40 +57,41 @@ export default function Navbar() {
         {/* Right CTA Actions */}
         <div className="flex items-center gap-2 sm:gap-3">
           {isAuthenticated ? (
-            <Link to="/dashboard" className="inline-flex">
-              <button
-                id="navbar-dashboard-btn"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-colors"
-              >
-                <span>Dashboard</span>
-                <ArrowRight size={13} />
-              </button>
+            <Link
+              id="navbar-dashboard-btn"
+              to="/dashboard"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-colors no-underline"
+            >
+              <span>Dashboard</span>
+              <ArrowRight size={13} />
             </Link>
           ) : (
             <>
               <Link
                 to="/login"
-                className="hidden sm:inline-flex px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition-colors"
+                className="hidden sm:inline-flex px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition-colors no-underline"
               >
                 Sign In
               </Link>
-              <Link to="/register" className="inline-flex">
-                <button
-                  id="navbar-get-started-btn"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-colors"
-                >
-                  <span>Get Started Free</span>
-                </button>
+              <Link
+                id="navbar-get-started-btn"
+                to="/register"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-colors no-underline"
+              >
+                <span>Get Started Free</span>
               </Link>
             </>
           )}
 
           {/* Mobile Menu Toggle Button */}
           <button
+            type="button"
             onClick={() => setMenuOpen(!menuOpen)}
             className="md:hidden inline-flex items-center justify-center p-2 rounded-lg text-slate-400 hover:text-white transition-colors"
             id="navbar-menu-btn"
             aria-label="Toggle navigation menu"
+            aria-expanded={menuOpen}
+            aria-controls="navbar-mobile-menu"
           >
             {menuOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
@@ -104,7 +100,7 @@ export default function Navbar() {
 
       {/* Mobile Menu Dropdown */}
       {menuOpen && (
-        <div className="md:hidden px-4 pt-2 pb-5 border-t border-slate-800 bg-[#080C14] flex flex-col gap-1">
+        <div id="navbar-mobile-menu" className="md:hidden px-4 pt-2 pb-5 border-t border-slate-800 bg-[#080C14] flex flex-col gap-1">
           {navLinks.map((link) => (
             <a
               key={link.label}
@@ -124,7 +120,7 @@ export default function Navbar() {
               <Link
                 to="/dashboard"
                 onClick={() => setMenuOpen(false)}
-                className="w-full text-center px-4 py-2 rounded-xl text-sm font-semibold text-white bg-blue-600"
+                className="w-full text-center px-4 py-2 rounded-xl text-sm font-semibold text-white bg-blue-600 no-underline"
               >
                 Dashboard
               </Link>
@@ -133,14 +129,14 @@ export default function Navbar() {
                 <Link
                   to="/login"
                   onClick={() => setMenuOpen(false)}
-                  className="w-full text-center px-4 py-2 rounded-lg text-sm font-medium text-slate-300 hover:text-white"
+                  className="w-full text-center px-4 py-2 rounded-lg text-sm font-medium text-slate-300 hover:text-white no-underline"
                 >
                   Sign In
                 </Link>
                 <Link
                   to="/register"
                   onClick={() => setMenuOpen(false)}
-                  className="w-full text-center px-4 py-2 rounded-xl text-sm font-semibold text-white bg-blue-600"
+                  className="w-full text-center px-4 py-2 rounded-xl text-sm font-semibold text-white bg-blue-600 no-underline"
                 >
                   Get Started Free
                 </Link>

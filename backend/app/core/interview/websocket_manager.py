@@ -50,8 +50,10 @@ from app.core.interview.guardrails import (
     clean_spoken_response,
 )
 from app.core.interview.feedback import (
+    build_fallback_feedback_report,
     build_structured_feedback_prompt,
     parse_feedback_report,
+    reconcile_scorecard_with_evidence,
     render_feedback_markdown,
     combine_final_score,
     verdict_from_score,
@@ -167,13 +169,11 @@ async def _charge_quota_if_eligible(
     role: str,
     conclude_early: bool = False,
 ) -> None:
-    """Charge interview usage once minimum engagement is met (>=2 evaluated turns, or early wrap-up with >=1 answer)."""
+    """Charge interview usage once minimum engagement is met (>=2 evaluated turns)."""
     if session_data.get("quota_charged"):
         return
     evaluated_turns = len(session_data.get("phase_evaluations") or [])
-    candidate_turns = len([m for m in session_data.get("history", []) if m.get("role") == "candidate"])
-    eligible = evaluated_turns >= 2 or (conclude_early and candidate_turns >= 1)
-    if not eligible:
+    if evaluated_turns < 2:
         return
     await asyncio.to_thread(increment_usage, current_user_id, "interview")
     await asyncio.to_thread(log_interview_start, current_user_id, role)
@@ -498,6 +498,35 @@ async def _generate_feedback_report(
     scorecard_data = None
     parsed_report = None
 
+    answered_phases = sorted({int(pe["phase"]) for pe in phase_evaluations if pe.get("phase")})
+    if not answered_phases and candidate_answers > 0:
+        inferred: set[int] = set()
+        last_seen_q = 1
+        for msg in session_data["history"]:
+            if msg.get("role") == "interviewer" and msg.get("question_number"):
+                last_seen_q = int(msg["question_number"])
+            elif msg.get("role") == "candidate":
+                inferred.add(last_seen_q)
+        answered_phases = sorted(inferred) or [1]
+
+    answered_phase_details: list[dict] = []
+    unreached_phases: list[dict] = []
+    for qn in range(1, total_questions + 1):
+        spec = get_interview_phase_spec(
+            qn,
+            total_questions,
+            role=role,
+            company=company,
+            q2_topic=session_data.get("q2_topic"),
+            q3_archetype=session_data.get("q3_archetype"),
+            avoid_q2=session_data.get("avoid_q2"),
+        )
+        entry = {"question_number": qn, "stage_name": spec.get("phase_title", f"Question {qn}")}
+        if qn in answered_phases:
+            answered_phase_details.append(entry)
+        else:
+            unreached_phases.append(entry)
+
     try:
         feedback_prompt = build_structured_feedback_prompt(
             role, company, total_questions=total_questions
@@ -507,9 +536,11 @@ async def _generate_feedback_report(
             "company": company,
             "role_level": "fresher",
             "completion": {
-                "answered_questions": len(phase_evaluations) or candidate_answers,
+                "answered_questions": len(answered_phases) or len(phase_evaluations) or candidate_answers,
                 "total_planned_questions": total_questions,
             },
+            "answered_phases": answered_phase_details,
+            "unreached_phases": unreached_phases,
             "candidate_profile": profile.model_dump() if profile else {},
             "phase_evaluations": phase_evaluations,
             "transcript": transcript_text[:8000],
@@ -534,24 +565,30 @@ async def _generate_feedback_report(
     except Exception as e:
         logger.warning(f"[interview] Structured feedback error: {e}")
 
-    answered_count = len(phase_evaluations) if phase_evaluations else candidate_answers
+    answered_count = len(answered_phases) if answered_phases else (len(phase_evaluations) or candidate_answers)
     final_score = combine_final_score(
         report_score, raw_phase_scores, answered_count=answered_count, total_questions=total_questions
     )
 
     is_incomplete = answered_count < total_questions
-    if parsed_report is not None:
-        parsed_report.overall_score = final_score
-        parsed_report.hiring_verdict = verdict_from_score(final_score, is_incomplete=is_incomplete)
-        feedback_content = render_feedback_markdown(parsed_report)
-        scorecard_data = parsed_report.model_dump()
-    else:
-        verdict = verdict_from_score(final_score, is_incomplete=is_incomplete)
-        feedback_content = (
-            f"### Hiring Verdict: **{verdict}** ({int(round(final_score))}/100)\n\n"
-            "**Executive Summary:** Structured scorecard generation was unavailable; final score combines completed round evaluations.\n\n"
-            f"OVERALL SCORE : {int(round(final_score))}/100"
+    verdict = verdict_from_score(final_score, is_incomplete=is_incomplete)
+    if parsed_report is None:
+        parsed_report = build_fallback_feedback_report(
+            final_score=final_score,
+            verdict=verdict,
+            answered_phases=answered_phases,
+            phase_evaluations=phase_evaluations,
+            total_questions=total_questions,
         )
+    parsed_report = reconcile_scorecard_with_evidence(
+        parsed_report,
+        answered_phases=answered_phases,
+        phase_evaluations=phase_evaluations,
+        final_score=final_score,
+        total_questions=total_questions,
+    )
+    feedback_content = render_feedback_markdown(parsed_report)
+    scorecard_data = parsed_report.model_dump()
 
     feedback_frame = {
         "role": "interviewer",

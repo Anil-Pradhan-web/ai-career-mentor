@@ -1,5 +1,3 @@
-"use client";
-
 import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from "react";
 import {
     Send, Code2, Clock, Volume2, VolumeX,
@@ -76,6 +74,8 @@ export default function InterviewInterface({
     const [currentRequiresCode, setCurrentRequiresCode] = useState(false);
     const [connectionError, setConnectionError] = useState<string | null>(null);
     const [reconnectTrigger, setReconnectTrigger] = useState(0);
+    const [wsReady, setWsReady] = useState(false);
+    const [autoplayBlocked, setAutoplayBlocked] = useState(false);
     const [isInputBlocked, setIsInputBlocked] = useState(false);
     const [rateLimitMessage, setRateLimitMessage] = useState<string | null>(null);
     const [feedbackData, setFeedbackData] = useState<{
@@ -93,6 +93,7 @@ export default function InterviewInterface({
     const isMutedRef = useRef(isMuted);
     const messagesCountRef = useRef(0);
     const feedbackReceivedRef = useRef(false);
+    const serverRejectedRef = useRef(false);
     const isCodeEmptyRef = useRef(isCodeSubmissionEmpty);
 
     const applyStarterFromProblemCard = useCallback((card: any) => {
@@ -126,6 +127,7 @@ export default function InterviewInterface({
         audioQueueRef.current = [];
         isPlayingRef.current = false;
         setIsSpeaking(false);
+        setAutoplayBlocked(false);
     }, []);
 
     useEffect(() => {
@@ -190,6 +192,8 @@ export default function InterviewInterface({
         currentAudioRef.current = audio;
 
         const onFinished = () => {
+            if (currentAudioRef.current !== audio) return;
+            currentAudioRef.current = null;
             isPlayingRef.current = false;
             setIsSpeaking(false);
             processAudioQueue();
@@ -198,7 +202,24 @@ export default function InterviewInterface({
         audio.onended = onFinished;
         audio.onerror = onFinished;
 
-        audio.play().catch(onFinished);
+        audio.play()
+            .then(() => {
+                if (currentAudioRef.current === audio) {
+                    setAutoplayBlocked(false);
+                }
+            })
+            .catch((err) => {
+                if (currentAudioRef.current !== audio) return;
+                if (err?.name === "NotAllowedError") {
+                    currentAudioRef.current = null;
+                    isPlayingRef.current = false;
+                    setIsSpeaking(false);
+                    audioQueueRef.current.unshift(nextClip);
+                    setAutoplayBlocked(true);
+                    return;
+                }
+                onFinished();
+            });
     }, []);
 
     const sessionIdRef = useRef<string>(initialSessionId || "");
@@ -220,7 +241,10 @@ export default function InterviewInterface({
         let isCancelled = false;
         let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
         let activeWs: WebSocket | null = null;
+        serverRejectedRef.current = false;
+        setWsReady(false);
         setConnectionError(null);
+        setRateLimitMessage(null);
 
         const connectTimer = setTimeout(() => {
             if (isCancelled) return;
@@ -258,6 +282,7 @@ export default function InterviewInterface({
                         ws.send(JSON.stringify({ type: "auth", token }));
                     } catch {}
                 }
+                setWsReady(true);
                 setConnectionError(null);
                 heartbeatTimer = setInterval(() => {
                     if (ws.readyState === WebSocket.OPEN) {
@@ -299,7 +324,7 @@ export default function InterviewInterface({
                             setIsInputBlocked(true);
                             setCodingMode(false);
                             setFeedbackData({
-                                score: data.score !== undefined && data.score !== null ? data.score : 75,
+                                score: data.score !== undefined && data.score !== null ? data.score : 0,
                                 feedback: data.feedback || "",
                                 scorecard: data.scorecard || null,
                             });
@@ -355,6 +380,10 @@ export default function InterviewInterface({
                                 setCodingMode(true);
                             } else if (!data.is_follow_up) {
                                 setCodingMode(false);
+                                activeStarterRef.current = { language: "python", code: LANGUAGE_TEMPLATES.python };
+                                isCodeEmptyRef.current = true;
+                                setLanguage("python");
+                                setCodeVal(LANGUAGE_TEMPLATES.python);
                             }
                             setIsInputBlocked(false);
                         }
@@ -369,7 +398,7 @@ export default function InterviewInterface({
                         setIsInputBlocked(true);
                         setIsConcluding(true);
                         setCodingMode(false);
-                        const finalScore = data.score !== undefined ? data.score : (data.scorecard?.overall_score ?? 75);
+                        const finalScore = data.score !== undefined ? data.score : (data.scorecard?.overall_score ?? 0);
                         const feedbackContent = data.content || "";
                         setFeedbackData({
                             score: finalScore,
@@ -382,9 +411,11 @@ export default function InterviewInterface({
                     // System messages
                     if (data.role === "system") {
                         if (data.type === "rate_limit") {
+                            serverRejectedRef.current = true;
                             setRateLimitMessage(data.content);
                             setIsInputBlocked(true);
                         } else if (data.type === "error") {
+                            serverRejectedRef.current = true;
                             setConnectionError(data.content);
                             setIsInputBlocked(true);
                         } else if (data.content?.includes("concluding")) {
@@ -399,7 +430,9 @@ export default function InterviewInterface({
             ws.onerror = (err) => {
                 if (isCancelled) return;
                 console.error("WS error:", err);
-                setConnectionError("Unable to connect to the interview server. Please check your network or try reconnecting.");
+                if (!serverRejectedRef.current) {
+                    setConnectionError("Unable to connect to the interview server. Please check your network or try reconnecting.");
+                }
             };
 
             ws.onclose = () => {
@@ -408,14 +441,21 @@ export default function InterviewInterface({
                     heartbeatTimer = null;
                 }
                 if (isCancelled) return;
+                setWsReady(false);
                 setIsThinking(false);
                 if (feedbackReceivedRef.current) {
                     setConnectionError(null);
-                } else if (messagesCountRef.current === 0) {
-                    setConnectionError("Connection closed before interview started.");
                 } else {
-                    setConnectionError("Connection interrupted. Click Resume Session to continue from where you left off.");
-                    setIsInputBlocked(true);
+                    setIsConcluding(false);
+                    setStreamingMessage("");
+                    if (serverRejectedRef.current) {
+                        setIsInputBlocked(true);
+                    } else if (messagesCountRef.current === 0) {
+                        setConnectionError("Connection closed before interview started.");
+                    } else {
+                        setConnectionError("Connection interrupted. Click Resume Session to continue from where you left off.");
+                        setIsInputBlocked(true);
+                    }
                 }
             };
         }, 40);
@@ -454,7 +494,7 @@ export default function InterviewInterface({
 
     const isInterviewEnded = isConcluding || Boolean(feedbackData);
     const hasEditedCode = codingMode && !isCodeSubmissionEmpty && Boolean(codeVal.trim());
-    const canSubmitAnswer = !isInterviewEnded && !isInputBlocked && (Boolean(inputVal.trim()) || hasEditedCode);
+    const canSubmitAnswer = wsReady && !isInterviewEnded && !isInputBlocked && (Boolean(inputVal.trim()) || hasEditedCode);
 
     // Unified submission: sends text explanation + edited code together whenever coding editor has code
     const handleUnifiedSubmit = () => {
@@ -504,7 +544,7 @@ export default function InterviewInterface({
     const wordCount = inputVal.trim() ? inputVal.trim().split(/\s+/).filter(Boolean).length : 0;
 
     return (
-        <div className="flex flex-col h-[calc(100dvh-5.75rem)] min-h-[620px] rounded-2xl border border-white/[0.08] bg-[#0B1120] overflow-hidden shadow-2xl">
+        <div className="flex flex-col min-h-[620px] lg:h-[calc(100dvh-5.75rem)] rounded-2xl border border-white/[0.08] bg-[#0B1120] lg:overflow-hidden shadow-2xl">
             {/* Top Controls & Status Bar */}
             <div className="px-4 sm:px-6 py-3 bg-[#0F172A] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 shrink-0">
                 {/* Left: Role & Company Context */}
@@ -524,7 +564,7 @@ export default function InterviewInterface({
 
                 {/* Center: Live Turn Status, Round Progress & Timer */}
                 <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
-                    <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.07] text-xs font-medium">
+                    <div aria-live="polite" className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.07] text-xs font-medium">
                         {isSpeaking ? (
                             <>
                                 <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
@@ -540,15 +580,20 @@ export default function InterviewInterface({
                                 <CheckCircle2 size={12} className="text-emerald-400" />
                                 <span className="text-emerald-300">Completed</span>
                             </>
-                        ) : isConcluding ? (
+                        ) : rateLimitMessage ? (
                             <>
-                                <Loader2 size={12} className="animate-spin text-blue-400" />
-                                <span className="text-blue-300">Finalizing...</span>
+                                <span className="w-2 h-2 rounded-full bg-amber-400" />
+                                <span className="text-amber-300">Cooldown active</span>
                             </>
                         ) : connectionError ? (
                             <>
                                 <span className="w-2 h-2 rounded-full bg-rose-400" />
                                 <span className="text-rose-300">Disconnected</span>
+                            </>
+                        ) : isConcluding ? (
+                            <>
+                                <Loader2 size={12} className="animate-spin text-blue-400" />
+                                <span className="text-blue-300">Finalizing...</span>
                             </>
                         ) : (
                             <>
@@ -586,8 +631,22 @@ export default function InterviewInterface({
 
                 {/* Right Actions: Voice Toggle, Code Editor Toggle (hidden once finished), Finish / Review */}
                 <div className="flex items-center gap-2 flex-wrap">
+                    {autoplayBlocked && !isMuted && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setAutoplayBlocked(false);
+                                processAudioQueue();
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 text-amber-200 text-xs font-medium hover:bg-amber-500/25 transition-colors cursor-pointer"
+                        >
+                            <Volume2 size={14} />
+                            <span>Tap to Play Voice</span>
+                        </button>
+                    )}
                     <button
                         type="button"
+                        aria-pressed={isMuted}
                         onClick={() => setIsMuted(!isMuted)}
                         title={isMuted ? "Turn interviewer voice on" : "Mute interviewer voice"}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
@@ -676,7 +735,7 @@ export default function InterviewInterface({
                     ) : (
                         <div className="flex items-center gap-2.5 text-xs sm:text-sm text-blue-200 font-medium">
                             <Loader2 size={16} className="animate-spin text-blue-400 shrink-0" />
-                            <span>Interview complete — assembling your minimal performance scorecard...</span>
+                            <span>Interview complete — assembling your performance scorecard...</span>
                         </div>
                     )}
                 </div>
@@ -684,30 +743,29 @@ export default function InterviewInterface({
 
             {/* Rate Limit Warning if reached */}
             {rateLimitMessage && (
-                <div className="px-5 py-2.5 bg-rose-500/15 border-b border-rose-500/40 text-rose-200 text-xs font-medium shrink-0">
+                <div role="alert" className="px-5 py-2.5 bg-rose-500/15 border-b border-rose-500/40 text-rose-200 text-xs font-medium shrink-0">
                     {rateLimitMessage}
                 </div>
             )}
 
             {/* Main Area: Two-Column Split Arena (Left: AI Interviewer | Right: Large Candidate Box + Code) */}
-            <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+            <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden">
                 {/* Left Column: AI Interviewer & Conversation Feed */}
                 <div
-                    className={`flex flex-col min-h-0 overflow-hidden bg-[#0B1120] ${
+                    className={`flex flex-col min-h-0 lg:overflow-hidden bg-[#0B1120] ${
                         isInterviewEnded
                             ? "flex-1 w-full"
-                            : "flex-1 lg:w-[55%] lg:flex-none lg:border-r lg:border-white/[0.08]"
+                            : "max-h-[460px] lg:max-h-none lg:w-[55%] lg:flex-none lg:border-r lg:border-white/[0.08]"
                     }`}
                 >
                     <div
                         ref={messageFeedRef}
-                        data-lenis-prevent
                         onScroll={handleFeedScroll}
                         onWheel={(e) => e.stopPropagation()}
-                        className="flex-1 overflow-y-auto overscroll-contain min-h-0 px-5 sm:px-7 py-6"
+                        className="flex-1 overflow-y-auto overscroll-contain min-h-0 px-4 sm:px-7 py-5 sm:py-6"
                     >
                         <div className={`${isInterviewEnded ? "max-w-4xl" : "max-w-full"} mx-auto w-full flex flex-col`}>
-                            {messages.length === 0 && !connectionError && !streamingMessage && (
+                            {messages.length === 0 && !connectionError && !rateLimitMessage && !streamingMessage && (
                                 <div className="my-16 flex flex-col items-center justify-center text-center gap-3 text-slate-400">
                                     <div className="w-11 h-11 rounded-xl bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-400">
                                         <Loader2 size={21} className="animate-spin" />
@@ -721,25 +779,27 @@ export default function InterviewInterface({
                                 </div>
                             )}
 
-                            {messages.length === 0 && connectionError && !feedbackData && (
+                            {messages.length === 0 && (connectionError || rateLimitMessage) && !feedbackData && (
                                 <div className="my-10 mx-auto max-w-md w-full p-6 rounded-2xl bg-rose-500/[0.07] border border-rose-500/25 text-center space-y-3">
                                     <div className="w-11 h-11 rounded-full bg-rose-500/15 text-rose-400 flex items-center justify-center mx-auto">
                                         <RotateCcw size={20} />
                                     </div>
                                     <h4 className="text-base font-semibold text-slate-100">
-                                        Unable to Connect
+                                        {rateLimitMessage ? "Cooldown Active" : "Unable to Connect"}
                                     </h4>
-                                    <p className="text-xs text-slate-400 leading-relaxed">
-                                        {connectionError}
+                                    <p className="text-xs text-slate-300 leading-relaxed">
+                                        {rateLimitMessage || connectionError}
                                     </p>
                                     <div className="flex items-center justify-center gap-2.5 pt-1">
-                                        <button
-                                            type="button"
-                                            onClick={() => setReconnectTrigger(p => p + 1)}
-                                            className="btn btn-primary btn-sm"
-                                        >
-                                            <RotateCcw size={13} /> Retry Connection
-                                        </button>
+                                        {!rateLimitMessage && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setReconnectTrigger(p => p + 1)}
+                                                className="btn btn-primary btn-sm"
+                                            >
+                                                <RotateCcw size={13} /> Retry Connection
+                                            </button>
+                                        )}
                                         {onBack && (
                                             <button
                                                 type="button"
@@ -812,12 +872,11 @@ export default function InterviewInterface({
 
                 {/* Right Column: Large Candidate Response Box & Optional Code Editor (hidden cleanly after Q6 ends) */}
                 {!isInterviewEnded && (
-                    <div className="flex-1 lg:w-[45%] lg:flex-none flex flex-col min-h-[300px] lg:min-h-0 bg-[#0D1322] border-t lg:border-t-0 border-white/[0.08]">
+                    <div className="flex-1 lg:w-[45%] lg:flex-none flex flex-col lg:min-h-0 bg-[#0D1322] border-t lg:border-t-0 border-white/[0.08]">
                         {codingMode && (
                             <div
-                                data-lenis-prevent
                                 onWheel={(e) => e.stopPropagation()}
-                                className="flex-[3] min-h-[220px] flex flex-col bg-[#1e1e1e] overflow-hidden border-b border-white/[0.08]"
+                                className="h-[280px] lg:h-auto lg:flex-[3] lg:min-h-[220px] flex flex-col bg-[#1e1e1e] overflow-hidden border-b border-white/[0.08]"
                             >
                                 {/* Editor Header Toolbar */}
                                 <div className="px-4 py-2.5 bg-[#252526] border-b border-[#333333] flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -827,6 +886,7 @@ export default function InterviewInterface({
                                             Solution Code
                                         </span>
                                         <select
+                                            aria-label="Solution programming language"
                                             value={language}
                                             onChange={(e) => handleLanguageChange(e.target.value)}
                                             className="bg-[#1e1e1e] text-slate-200 border border-[#3c3c3c] rounded px-2 py-1 text-xs cursor-pointer"
@@ -892,7 +952,7 @@ export default function InterviewInterface({
                         )}
 
                         {/* Candidate Answer Box */}
-                        <div className={`${codingMode ? "flex-[2] min-h-[150px]" : "flex-1 min-h-0"} flex flex-col p-4 sm:p-5 gap-3 overflow-hidden`}>
+                        <div className={`${codingMode ? "min-h-[190px] lg:flex-[2] lg:min-h-[150px]" : "min-h-[220px] flex-1 lg:min-h-0"} flex flex-col p-4 sm:p-5 gap-3 overflow-hidden`}>
                             <div className="flex items-center justify-between gap-2 shrink-0">
                                 <span className="text-sm font-semibold text-slate-100">
                                     {codingMode ? "Explanation & Approach Notes" : "Your Response"}
@@ -908,7 +968,6 @@ export default function InterviewInterface({
 
                             <textarea
                                 aria-label="Your interview answer"
-                                data-lenis-prevent
                                 onWheel={(e) => e.stopPropagation()}
                                 value={inputVal}
                                 onChange={(e) => setInputVal(e.target.value)}
@@ -932,8 +991,8 @@ export default function InterviewInterface({
                             <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
                                 <div className="text-xs text-slate-400">
                                     {wordCount > 0 ? (
-                                        <span>
-                                            <strong className="text-slate-200">{wordCount}</strong> words · {inputVal.length} chars
+                                        <span className={inputVal.length > 12000 ? "text-amber-300" : ""}>
+                                            <strong className="text-slate-200">{wordCount}</strong> words · {inputVal.length.toLocaleString()} / 12,000 chars
                                         </span>
                                     ) : (
                                         <span>Ctrl + Enter to send · Enter for new line</span>

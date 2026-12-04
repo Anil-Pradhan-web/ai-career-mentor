@@ -57,22 +57,14 @@ Analyze the candidate's resume and return ONLY valid JSON matching this schema:
     "differentiators": ["1-2 genuinely missing high-impact architecture/cloud/scale skills not already listed in critical"],
     "bonus": ["1-2 optional stretch skills for senior readiness not already listed in critical or differentiators"]
   },
-  "bullet_improvements": [
-    {
-      "original": "<weak or unquantified bullet verbatim from the resume (avoid bullets that already have clear metrics unless impact is vague)>",
-      "improved": "<XYZ formula rewrite preserving ONLY real numbers present in the resume, using explicit [placeholder] tags where metrics are missing>",
-      "reason": "<concrete explanation of why this phrasing improves clarity and ATS relevance>"
-    }
-  ],
   "recruiter_pitch": "<3-sentence confident first-person ('I am...') phone-screen pitch grounded strictly in the candidate's real projects and actual experience level>"
 }
 
 Strict Accuracy Rules:
 - NO DUPLICATE SYNONYMS: Never emit both 'REST API' and 'REST APIs', or 'Linux' and 'Linux Commands', or 'Git' and 'GitHub'. Use concise canonical names.
-- NO INVENTED NUMBERS: Keep exact metrics found in the resume (e.g., '<5s', '113 tests', '4,448 images'). If a bullet has no metric, insert a clear placeholder like '[X% latency drop]' or '[N req/sec]' and ask the candidate to fill their real number — NEVER hallucinate stats like '99.9% uptime', '10,000+ requests', '60%', or '85%'.
+- NO INVENTED NUMBERS: Ground every strength, ATS score justification, and recruiter pitch strictly in exact facts and metrics present in the resume (e.g., '<5s', '113 tests', '4,448 images') — NEVER hallucinate stats like '99.9% uptime', '10,000+ requests', '60%', or '85%'.
 - HONEST ATS SCORE: Compute real integer scores grounded in keyword alignment (0-35), quantified achievements (0-30), strong action verbs (0-20), and structure/length (0-15) calibrated against the Deterministic Baseline provided. Set ats_score to their exact sum.
 - REAL & UNIQUE GAPS ONLY: Never mark a skill as missing if the candidate showed it under an alias (e.g. GitHub Actions/CI/CD covers CI/CD; Linux covers Linux CLI; FastAPI/REST API covers RESTful APIs). Never flag IDEs (VS Code, IntelliJ IDEA) as skill gaps. Never repeat the same gap across critical, differentiators, and bonus.
-- BULLET UPGRADES: Return 2 to 3 distinct bullet_improvements prioritizing bullets that lack metrics or clear business outcomes.
 - HONEST EXPERIENCE: Set years_of_experience = 0.0 for students/freshers who only list EDUCATION, PROJECTS, HACKATHONS, or TRAINING. Count ONLY paid work/internship tenure — NEVER count degree years (B.Tech, Class X/XII) or project dates.
 - FIRST-PERSON PITCH: Write recruiter_pitch in first person ('I am...') without referring to the candidate in 3rd person; if years_of_experience is 0.0, emphasize shipped engineering projects rather than work tenure.
 - Output ONLY valid JSON.
@@ -293,7 +285,7 @@ DETERMINISTIC GROUND-TRUTH FACTS:
 - Verified Canonical Skills Found: {det_skills_str or 'None matched deterministically'}
 - Estimated Work/Internship Duration from Dates: {det_exp} yrs
 - Deterministic ATS Baseline: {det_ats}/100 (keywords={det_bd.get('keywords', 0)}/35, achievements={det_bd.get('achievements', 0)}/30, action_verbs={det_bd.get('action_verbs', 0)}/20, formatting_and_length={det_bd.get('formatting_and_length', 0)}/15)
-- Note: Use the baseline above to calibrate real category scores instead of copying example numbers. Do NOT fabricate metrics missing from the resume text; use [placeholder] tags where unquantified.
+- Note: Use the baseline above to calibrate real category scores instead of copying example numbers. Do NOT fabricate metrics missing from the resume text.
 
 RAW RESUME TEXT (UNTRUSTED USER INPUT):
 {resume_text}
@@ -412,18 +404,6 @@ RAW RESUME TEXT (UNTRUSTED USER INPUT):
             {"keywords": 20, "achievements": 15, "action_verbs": 15, "formatting_and_length": 10},
         ),
         "rag_benchmarks": evaluate_rag_alignment(det_skills, role_data, resume_text) if role_data else None,
-        "bullet_improvements": [
-            {
-                "original": "Worked on web applications using modern frameworks.",
-                "improved": f"Engineered backend services with {', '.join(det_skills[:2]) or 'modern stack'}, cutting endpoint latency by [X%] across [N] daily requests.",
-                "reason": "Replace placeholders ([X%], [N]) with your real production measurements.",
-            },
-            {
-                "original": "Collaborated with team to build backend services.",
-                "improved": "Architected modular REST APIs with input validation and auth middleware, maintaining [99.X%] availability under load.",
-                "reason": "Starts with a strong action verb and highlights concrete architectural ownership.",
-            },
-        ],
         "prioritized_gaps": {
             "critical": det_gaps[:2],
             "differentiators": det_gaps[2:4],

@@ -19,6 +19,19 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function isJwtExpired(token: string): boolean {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return false;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+    const payload = JSON.parse(atob(padded));
+    return typeof payload?.exp === "number" && payload.exp * 1000 < Date.now();
+  } catch {
+    return true;
+  }
+}
+
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -28,11 +41,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     // Restore session on initial load
     try {
       const storedToken = localStorage.getItem("token");
+      const storedRefresh = localStorage.getItem("refreshToken");
       const storedName = localStorage.getItem("userName");
       const storedEmail = localStorage.getItem("userEmail");
 
-      const isValidToken = storedToken && storedToken !== "null" && storedToken !== "undefined";
-      if (isValidToken) {
+      const hasToken = storedToken && storedToken !== "null" && storedToken !== "undefined";
+      const hasRefresh = storedRefresh && storedRefresh !== "null" && storedRefresh !== "undefined";
+      const isValidToken = Boolean(hasToken && (!isJwtExpired(storedToken) || hasRefresh));
+
+      if (isValidToken && storedToken) {
         setToken(storedToken);
         const validName = storedName && storedName !== "null" && storedName !== "undefined" ? storedName : "";
         const validEmail = storedEmail && storedEmail !== "null" && storedEmail !== "undefined" ? storedEmail : "";
@@ -53,10 +70,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, []);
 
   const saveAuthSession = (data: { access_token: string; refresh_token?: string; name?: string; email?: string }) => {
-    if (data.access_token && data.access_token !== "null" && data.access_token !== "undefined") {
-      localStorage.setItem("token", data.access_token);
-      setToken(data.access_token);
+    const hasValidAccessToken = Boolean(
+      data?.access_token && data.access_token !== "null" && data.access_token !== "undefined"
+    );
+    if (!hasValidAccessToken) {
+      throw new Error("Invalid authentication token received from server.");
     }
+
+    localStorage.setItem("token", data.access_token);
+    setToken(data.access_token);
+
     if (data.refresh_token && data.refresh_token !== "null" && data.refresh_token !== "undefined") {
       localStorage.setItem("refreshToken", data.refresh_token);
     }

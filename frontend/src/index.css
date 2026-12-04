@@ -141,6 +141,26 @@ input:-webkit-autofill:active {
     border-radius: var(--radius-xl);
   }
 
+  .glass {
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid var(--border-default);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: var(--shadow-card);
+  }
+
+  .card-hover {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .card-hover:hover {
+    background-color: var(--bg-hover);
+    border-color: var(--border-brand);
+    box-shadow: var(--shadow-glow);
+  }
+
   .input {
     width: 100%;
     background-color: #0f172a;

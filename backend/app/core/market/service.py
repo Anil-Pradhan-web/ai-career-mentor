@@ -2,7 +2,7 @@
 Market Intelligence Service.
 
 Architecture (post-audit fix):
-  1. Live search (Tavily → Serper fallback)
+  1. Live search (Tavily Web Search)
   2. DETERMINISTIC extraction via regex parsers — NO LLM for raw metrics
   3. LLM used ONLY for 1-2 sentence summary of already-validated data
   4. Hallucination sources removed:
@@ -113,14 +113,18 @@ def classify_role(role_text: str) -> Dict[str, str]:
 def _region_for_location(location: str) -> dict:
     loc_lower = (location or "").lower()
     city_key = loc_lower.split(",")[0].strip()
-    country = CITY_TO_COUNTRY.get(city_key)
+    country = CITY_TO_COUNTRY.get(city_key) if city_key not in ("remote", "worldwide") else None
     if not country:
-        country = next((v for k, v in CITY_TO_COUNTRY.items() if k in loc_lower), None)
+        country = next(
+            (v for k, v in CITY_TO_COUNTRY.items() if k not in ("remote", "worldwide") and k in loc_lower),
+            None,
+        )
     if not country:
         country_aliases = {
             "india": "india",
             "united states": "usa",
             "usa": "usa",
+            "us": "usa",
             "united kingdom": "uk",
             "uk": "uk",
             "canada": "canada",
@@ -283,49 +287,31 @@ class MarketIntelligenceModel(BaseModel):
 async def _tavily_query(client: httpx.AsyncClient, query: str) -> list[dict]:
     if not settings.TAVILY_API_KEY:
         return []
-    try:
-        res = await client.post(
-            "https://api.tavily.com/search",
-            json={
-                "api_key": settings.TAVILY_API_KEY,
-                "query": query,
-                "search_depth": "advanced",
-                "include_raw_content": True,
-                "max_results": 5,
-            },
-        )
-        if res.status_code == 200:
-            return res.json().get("results", [])
-        logger.warning(f"Tavily status={res.status_code}")
-    except Exception as e:
-        logger.warning(f"Tavily failed: {e}")
-    return []
-
-
-async def _serper_query(client: httpx.AsyncClient, query: str) -> list[dict]:
-    if not settings.SERPER_API_KEY:
-        return []
-    try:
-        res = await client.post(
-            "https://google.serper.dev/search",
-            headers={"X-API-KEY": settings.SERPER_API_KEY, "Content-Type": "application/json"},
-            json={"q": query, "num": 10},
-        )
-        if res.status_code == 200:
-            payload = res.json()
-            results = payload.get("organic", []) + payload.get("news", [])
-            return [
-                {
-                    "url": r.get("link", ""),
-                    "title": r.get("title", ""),
-                    "content": r.get("snippet", ""),
-                }
-                for r in results
-                if r.get("link")
-            ]
-        logger.warning(f"Serper status={res.status_code}")
-    except Exception as e:
-        logger.warning(f"Serper failed: {e}")
+    for attempt in range(2):
+        depth = "basic"
+        max_res = 8 if attempt == 0 else 5
+        try:
+            res = await client.post(
+                "https://api.tavily.com/search",
+                json={
+                    "api_key": settings.TAVILY_API_KEY,
+                    "query": query,
+                    "search_depth": depth,
+                    "include_raw_content": False,
+                    "max_results": max_res,
+                },
+            )
+            if res.status_code == 200:
+                return res.json().get("results", [])
+            logger.warning(f"Tavily status={res.status_code} ({res.text[:120]})")
+            return []
+        except httpx.TimeoutException as e:
+            logger.warning(f"Tavily timeout attempt {attempt + 1}/2 ({type(e).__name__}) for query: {query[:60]}")
+            if attempt == 0:
+                continue
+        except Exception as e:
+            logger.warning(f"Tavily failed ({type(e).__name__}): {e}")
+            return []
     return []
 
 
@@ -407,32 +393,77 @@ _SENIORITY_QUERY_TERMS = {
 }
 
 
+_BOT_BLOCKED_DOMAINS = (
+    "linkedin.com",
+    "glassdoor.",
+    "indeed.",
+    "naukri.com",
+    "ambitionbox.",
+    "levels.fyi",
+)
+
+_HIGH_SIGNAL_DOMAINS = (
+    "levels.fyi",
+    "ambitionbox.com",
+    "glassdoor.",
+    "naukri.com",
+    "linkedin.com",
+    "wellfound.com",
+    "builtin",
+    "indeed.",
+    "payscale.com",
+    "ziprecruiter.com",
+)
+
+_LOW_SIGNAL_DOMAINS = (
+    "jobschat.ai",
+    "asaitech.in",
+    "metaintro.com",
+)
+
+
+def _clean_location_for_query(location: str) -> str:
+    cleaned = re.sub(r"[()/]", " ", location or "")
+    cleaned = cleaned.replace("Only", " ").replace("only", " ")
+    return re.sub(r"\s+", " ", cleaned).strip(" ,")
+
+
+def _score_source_url(url: str, title: str = "", content: str = "") -> int:
+    url_low = (url or "").lower()
+    score = 0
+    if any(dom in url_low for dom in _HIGH_SIGNAL_DOMAINS):
+        score += 40
+    elif classify_url(url, title) == "job_portal":
+        score += 20
+    if any(dom in url_low for dom in _LOW_SIGNAL_DOMAINS):
+        score -= 30
+    if any(tok in (content or "").lower() for tok in ("lpa", "salary", "₹", "$", "per annum", "hiring")):
+        score += 10
+    if len(content or "") >= 180:
+        score += 5
+    return score
+
+
 async def get_live_context(role: str, location: str, seniority: Optional[str] = None) -> str:
-    if not settings.SERPER_API_KEY and not settings.TAVILY_API_KEY:
+    if not settings.TAVILY_API_KEY:
         return ""
 
     current_year = datetime.datetime.now().year
     norm_sen = (seniority or "").strip().lower()
     seniority_phrase = _SENIORITY_QUERY_TERMS.get(norm_sen, seniority.strip() if seniority else "")
     sen_part = f" {seniority_phrase}" if seniority_phrase else ""
+    clean_loc = _clean_location_for_query(location)
     queries = [
-        f"{role}{sen_part} jobs hiring openings in {location} {current_year}",
-        f"{role}{sen_part} salary range and hiring companies in {location} {current_year}",
+        f"{role}{sen_part} salary compensation tech stack skills {clean_loc} {current_year}",
+        f"top companies hiring {role}{sen_part} {clean_loc} {current_year} careers openings",
     ]
 
     all_snippets: List[str] = []
     flat_results: list[dict] = []
     by_url: dict[str, dict] = {}
 
-    async with httpx.AsyncClient(timeout=15) as client:
-        tasks = []
-        if settings.TAVILY_API_KEY:
-            for q in queries:
-                tasks.append(_tavily_query(client, q))
-        if settings.SERPER_API_KEY:
-            for q in queries:
-                tasks.append(_serper_query(client, q))
-
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        tasks = [_tavily_query(client, q) for q in queries]
         responses = await asyncio.gather(*tasks, return_exceptions=True) if tasks else []
 
     for res_list in responses:
@@ -466,25 +497,11 @@ async def get_live_context(role: str, location: str, seniority: Optional[str] = 
     if not flat_results:
         return ""
 
-    job_portals = []
-    blogs = []
-    others = []
-
-    for r in flat_results:
-        cls = classify_url(r["url"], r["title"])
-        if cls == "job_portal":
-            job_portals.append(r)
-        elif cls == "blog":
-            blogs.append(r)
-        else:
-            others.append(r)
-
-    selected = []
-    selected.extend(job_portals[:5])
-    if len(selected) < 6:
-        selected.extend(others[: max(1, 6 - len(selected))])
-    if len(selected) < 6:
-        selected.extend(blogs[: 6 - len(selected)])
+    flat_results.sort(
+        key=lambda r: _score_source_url(r["url"], r["title"], r["content"]),
+        reverse=True,
+    )
+    selected = flat_results[:10]
 
     urls_to_scrape = []
     for r in selected:
@@ -495,11 +512,15 @@ async def get_live_context(role: str, location: str, seniority: Optional[str] = 
         if r["raw_content"].strip():
             cleaned_raw = clean_text_content(r["raw_content"])
             all_snippets.append(f"--- DEEP SCRAPED: {url} ---\n{cleaned_raw[:3000]}")
-        else:
+        elif (
+            len(urls_to_scrape) < 3
+            and not any(dom in url.lower() for dom in _BOT_BLOCKED_DOMAINS)
+            and len(r["content"]) < 500
+        ):
             urls_to_scrape.append(url)
 
     if urls_to_scrape:
-        async with httpx.AsyncClient(timeout=12) as client:
+        async with httpx.AsyncClient(timeout=3.5) as client:
             scrape_results = await asyncio.gather(
                 *[_scrape_url_content(client, url) for url in urls_to_scrape],
                 return_exceptions=True,
@@ -524,12 +545,14 @@ _DOMAIN_SKILL_CATALOG = [
     "Python", "C++", "C#", "Go", "Rust", "Java", "JavaScript", "TypeScript",
     "PyTorch", "TensorFlow", "OpenCV", "CUDA", "YOLO", "ROS", "ONNX",
     "Computer Vision", "Image Processing", "Signal Processing", "Machine Learning",
-    "Deep Learning", "LLMs", "RAG", "LangChain", "Transformers", "Hugging Face",
+    "Deep Learning", "NLP", "LLMs", "RAG", "LangChain", "LangGraph", "GenAI",
+    "Transformers", "Hugging Face", "MLOps", "Vertex AI", "SageMaker",
+    "Databricks", "Snowflake", "dbt", "Vector Databases",
     "React", "Next.js", "Node.js", "FastAPI", "Django", "Spring Boot",
     "Docker", "Kubernetes", "Terraform", "AWS", "Azure", "GCP",
-    "SQL", "PostgreSQL", "MongoDB", "Redis", "Kafka", "Spark", "Airflow",
-    "Git", "Linux", "CI/CD", "Microservices", "REST API", "GraphQL",
-    "Hardware Acceleration", "FPGA", "Embedded C", "Solidity",
+    "SQL", "PostgreSQL", "MongoDB", "Redis", "Elasticsearch", "Kafka", "Spark", "Airflow",
+    "Git", "Linux", "CI/CD", "Microservices", "System Design", "REST API", "GraphQL",
+    "OWASP", "Hardware Acceleration", "FPGA", "Embedded C", "Solidity",
 ]
 
 
@@ -578,7 +601,7 @@ def _ground_skills_in_sources(
     candidate_skills: list[dict],
     context: str,
 ) -> list[dict]:
-    """Keep only skills verified in retrieved Tavily/Serper sources and score by skill-bearing coverage."""
+    """Keep only skills verified in retrieved Tavily sources and score by skill-bearing coverage."""
     source_docs = _group_source_documents(context)
     source_lowers = [doc.lower() for doc in source_docs] if source_docs else [context.lower()]
 
@@ -690,7 +713,7 @@ def _verify_hiring_companies(
             continue
 
         verified.append({"name": name, "hiring_volume": status})
-        if len(verified) >= 5:
+        if len(verified) >= 12:
             break
 
     return verified
@@ -774,6 +797,24 @@ def extract_metrics_deterministic(
                     if not any(bad in low for bad in _NON_EMPLOYER_TOKENS):
                         seen_comp.add(low)
                         raw_companies.append({"name": name, "hiring_volume": "Active openings"})
+
+    try:
+        from app.core.interview.constants import COMPANY_PROFILES
+        for profile in COMPANY_PROFILES:
+            c_name = str(profile.get("name") or "").strip()
+            c_low = c_name.lower()
+            if (
+                len(c_name) >= 2
+                and c_low not in seen_comp
+                and c_low not in STOP_COMPANIES
+                and not any(bad in c_low for bad in _NON_EMPLOYER_TOKENS)
+                and re.search(rf"\b{re.escape(c_name)}\b", context)
+            ):
+                seen_comp.add(c_low)
+                raw_companies.append({"name": c_name, "hiring_volume": "Active openings"})
+    except Exception:
+        pass
+
     hiring_companies = _verify_hiring_companies([], raw_companies, context, location)
 
     # --- Count hiring signals for volume estimate ---
@@ -877,7 +918,7 @@ def extract_metrics_deterministic(
 # ─────────────────────────────────────────────────────────────────────────────
 
 _SUMMARY_SYSTEM_PROMPT = """\
-You are a rigorous tech career analyst extracting strictly verified market intelligence from live Tavily & Serper search results.
+You are a rigorous tech career analyst extracting strictly verified market intelligence from live Tavily search results.
 
 STRICT GROUNDING RULES:
 - Extract ONLY facts explicitly supported by the provided search results context. NEVER invent salaries, companies, percentages, or growth numbers.
@@ -885,9 +926,10 @@ STRICT GROUNDING RULES:
 - salary_range: Extract min/max numbers matching the requested seniority and local currency (null if absent or mixed/unclear).
 - market_trend: Always set to one of 'High demand', 'Stable demand', or 'Moderate demand'.
 - hiring_volume: MUST be a STRING estimate from observed listings/companies (e.g. '6+ companies actively hiring' or '120+ open roles').
-- hiring_companies: Real employers explicitly hiring in the target location. Exclude job boards (Indeed, ZipRecruiter, Glassdoor, LinkedIn, Levels.fyi, Orbyt).
-- negotiation_tactics: JSON OBJECT with keys base_salary_leverage, equity_and_bonuses, counter_offer_playbook (or null).
-- emerging_signals: Array of OBJECTS [{"domain": "<sub-skill>", "growth_factor": null, "recommended_focus": "<1 short grounded sentence>"}]. Keep growth_factor null unless an exact number appears in context.
+- top_skills_freq: Provide 6 to 8 specific technical skills verified in the retrieved context.
+- hiring_companies: List 10 to 12 real employers explicitly hiring in the target location (or all real employers found in context). Exclude job boards (Indeed, ZipRecruiter, Glassdoor, LinkedIn, Levels.fyi, Orbyt). Use specific role/team context for hiring_volume when available (e.g. 'AI/ML platform team', 'Multiple engineering roles') instead of leaving it generic.
+- negotiation_tactics: ALWAYS populate this JSON OBJECT with practical guidance for base_salary_leverage, equity_and_bonuses, and counter_offer_playbook anchored strictly to the extracted salary_range, location currency, seniority, and demanded skills (no fabricated numbers or fake competing offers).
+- emerging_signals: ALWAYS provide 2-3 OBJECTS [{"domain": "<sub-skill from context>", "growth_factor": null, "recommended_focus": "<1 short grounded sentence>"}] based on specialized capabilities seen in context. Keep growth_factor null unless an exact number appears verbatim in context.
 
 Required JSON shape:
 {
@@ -938,7 +980,7 @@ def _llm_summary(
         f"Role: {role}\n"
         f"Location: {location}\n"
         f"Seniority: {seniority or 'mid'}\n\n"
-        f"Search Results Context (Tavily + Serper):\n{compact_context}\n\n"
+        f"Search Results Context (Tavily):\n{compact_context}\n\n"
         "Analyze the context and extract strictly search-grounded market intelligence matching the JSON schema."
     )
 
@@ -970,7 +1012,7 @@ def _unavailable_market_response(
         "top_skills_freq": [],
         "hiring_companies": [],
         "summary": (
-            "No live market data could be verified. Configure SERPER_API_KEY or TAVILY_API_KEY "
+            "No live market data could be verified. Configure TAVILY_API_KEY "
             "and retry to get real-time salary, hiring, company, and skill signals."
         ),
         "negotiation_tactics": None,
@@ -998,7 +1040,7 @@ async def get_market_intelligence(
     active_provider = provider or "groq"
     region = _region_for_location(location)
 
-    # 1. Fetch live search context from Tavily + Serper concurrently
+    # 1. Fetch live search context from Tavily
     context = await get_live_context(role, location, senior_level)
     if not context:
         logger.warning("No live context — returning unavailable response.")
@@ -1093,6 +1135,38 @@ async def get_market_intelligence(
         hiring_volume = metrics["hiring_volume"]
         top_skills_freq = _ground_skills_in_sources([], context)
         hiring_companies = metrics["hiring_companies"]
+
+    if not negotiation_tactics:
+        top_sk = ", ".join(s["skill"] for s in top_skills_freq[:3]) if top_skills_freq else role
+        band_txt = (
+            salary_range.get("formatted")
+            if salary_range and salary_range.get("min") and salary_range.get("max")
+            else f"local {region['currency']} {senior_level}-level benchmarks"
+        )
+        is_inr = region["currency"] == "INR"
+        negotiation_tactics = {
+            "base_salary_leverage": (
+                f"Anchor your base ask in the upper half of {band_txt} by highlighting production projects with {top_sk}."
+            ),
+            "equity_and_bonuses": (
+                "Compare fixed CTC vs variable pay, joining bonus, and ESOP vesting schedules across offers before locking fixed base."
+                if is_inr
+                else "Negotiate sign-on bonuses, annual performance bonus targets, and RSU/equity refreshers alongside base pay."
+            ),
+            "counter_offer_playbook": (
+                f"Use verified {role} ({location}) market demand and concrete system/architecture impact from past projects to request a calibrated band review."
+            ),
+        }
+
+    if not emerging_signals and top_skills_freq:
+        specialized = [s for s in top_skills_freq if s["skill"]][:3]
+        for s in specialized:
+            sk = s["skill"]
+            emerging_signals.append({
+                "domain": sk,
+                "growth_factor": None,
+                "recommended_focus": f"Appears in {s['frequency']}% of retrieved {role} sources — showcase applied {sk} delivery in {location}.",
+            })
 
     return {
         "role": role,

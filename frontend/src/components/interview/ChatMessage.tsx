@@ -1,4 +1,5 @@
 import React from "react";
+import ReactMarkdown from "react-markdown";
 import { Bot, User, Code2 } from "lucide-react";
 
 interface ProblemCardData {
@@ -27,58 +28,67 @@ interface Props {
     onOpenCodeEditor?: () => void;
 }
 
-function renderMessageContent(content: string, isCandidate = false): React.ReactNode {
+function MarkdownBubble({ content, isCandidate = false }: { content: string; isCandidate?: boolean }) {
     if (!content) return null;
-    const codeBlockRegex = /```(?:([a-zA-Z0-9+#-]+)\n)?([\s\S]*?)```/g;
-    const parts: React.ReactNode[] = [];
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-
-    while ((match = codeBlockRegex.exec(content)) !== null) {
-        const textBefore = content.slice(lastIndex, match.index);
-        if (textBefore) {
-            parts.push(
-                <span key={`text-${lastIndex}`} style={{ whiteSpace: "pre-wrap" }}>
-                    {textBefore}
-                </span>
-            );
-        }
-
-        parts.push(
-            <pre
-                key={`code-${match.index}`}
-                style={{
-                    background: isCandidate ? "rgba(15, 23, 42, 0.92)" : "var(--bg-base)",
-                    padding: "14px 18px",
-                    borderRadius: "var(--radius-lg)",
-                    overflowX: "auto",
-                    overflowY: "auto",
-                    maxHeight: "300px",
-                    margin: "12px 0",
-                    whiteSpace: "pre",
-                    fontFamily: "var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                    fontSize: "0.8125rem",
-                    border: isCandidate ? "1px solid rgba(255, 255, 255, 0.15)" : "1px solid var(--border-default)",
-                    color: isCandidate ? "#f1f5f9" : "var(--fg-secondary)"
+    return (
+        <div className={`markdown-content break-words ${isCandidate ? "text-sm leading-relaxed text-white" : "text-[15px] leading-[1.7] text-slate-100"}`}>
+            <ReactMarkdown
+                components={{
+                    pre: ({ children }) => (
+                        <pre
+                            style={{
+                                background: isCandidate ? "rgba(15, 23, 42, 0.92)" : "var(--bg-base)",
+                                padding: "14px 18px",
+                                borderRadius: "var(--radius-lg)",
+                                overflowX: "auto",
+                                overflowY: "auto",
+                                maxHeight: "300px",
+                                margin: "12px 0",
+                                whiteSpace: "pre",
+                                fontFamily: "var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                fontSize: "0.8125rem",
+                                border: isCandidate ? "1px solid rgba(255, 255, 255, 0.15)" : "1px solid var(--border-default)",
+                                color: isCandidate ? "#f1f5f9" : "var(--fg-secondary)",
+                            }}
+                        >
+                            {children}
+                        </pre>
+                    ),
+                    code: ({ className, children, ...props }) => {
+                        const isBlock = Boolean(className) || String(children).includes("\n");
+                        if (isBlock) {
+                            return (
+                                <code className={className} {...props}>
+                                    {children}
+                                </code>
+                            );
+                        }
+                        return (
+                            <code
+                                style={{
+                                    padding: "1px 5px",
+                                    borderRadius: "4px",
+                                    background: isCandidate ? "rgba(15, 23, 42, 0.45)" : "rgba(255, 255, 255, 0.08)",
+                                    fontFamily: "var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                    fontSize: "0.85em",
+                                }}
+                                {...props}
+                            >
+                                {children}
+                            </code>
+                        );
+                    },
+                    a: ({ href, children }) => (
+                        <a href={href} target="_blank" rel="noreferrer" className="underline text-blue-300 hover:text-blue-200">
+                            {children}
+                        </a>
+                    ),
                 }}
             >
-                <code>{match[2]}</code>
-            </pre>
-        );
-
-        lastIndex = match.index + match[0].length;
-    }
-
-    const textAfter = content.slice(lastIndex);
-    if (textAfter) {
-        parts.push(
-            <span key={`text-${lastIndex}`} style={{ whiteSpace: "pre-wrap" }}>
-                {textAfter}
-            </span>
-        );
-    }
-
-    return <>{parts}</>;
+                {content}
+            </ReactMarkdown>
+        </div>
+    );
 }
 
 export const ChatMessage = React.memo(({ msg, codingMode, isSpeaking, onOpenCodeEditor }: Props) => {
@@ -131,7 +141,7 @@ export const ChatMessage = React.memo(({ msg, codingMode, isSpeaking, onOpenCode
             <div
                 className={`flex-1 min-w-0 rounded-2xl ${
                     isCandidate
-                        ? "px-4 py-3 bg-blue-600/90 text-white rounded-br-sm shadow-md shadow-blue-950/30 max-h-[340px] overflow-y-auto"
+                        ? "px-4 py-3 bg-blue-600/90 text-white rounded-br-sm shadow-md shadow-blue-950/30"
                         : "px-5 py-4 bg-[#131D31] border border-white/[0.09] text-slate-100 rounded-bl-sm shadow-lg shadow-black/20"
                 }`}
             >
@@ -146,9 +156,7 @@ export const ChatMessage = React.memo(({ msg, codingMode, isSpeaking, onOpenCode
                     )}
                 </div>
 
-                <div className={`break-words ${isCandidate ? "text-sm leading-relaxed text-white" : "text-[15px] leading-[1.7] text-slate-100"}`}>
-                    {renderMessageContent(msg.content, isCandidate)}
-                </div>
+                <MarkdownBubble content={msg.content} isCandidate={isCandidate} />
 
                 {hasProblemCard && problemCard && (
                     <div className="mt-3.5 p-4 rounded-xl bg-[#090D16] border border-cyan-500/25 space-y-3">
@@ -168,7 +176,7 @@ export const ChatMessage = React.memo(({ msg, codingMode, isSpeaking, onOpenCode
                         )}
 
                         {problemCard.example && (
-                            <div className="px-3.5 py-2.5 rounded-lg bg-[#0F172A] border border-white/[0.07] text-[13px] font-mono text-slate-300 whitespace-pre-wrap">
+                            <div className="px-3.5 py-2.5 rounded-lg bg-[#0F172A] border border-white/[0.07] text-[13px] font-mono text-slate-300 whitespace-pre-wrap overflow-x-auto break-words">
                                 {problemCard.example}
                             </div>
                         )}

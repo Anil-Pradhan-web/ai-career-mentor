@@ -7,40 +7,70 @@ import { toast } from "react-hot-toast";
 
 export default function LinkedInPage() {
   const [config, setConfig] = useState<any>(null);
-  const [role, setRole] = useState("Software Engineer");
+  const [cachedState] = useState<{ role?: string; strategy?: LinkedInStrategy } | null>(() => {
+    try {
+      const raw = sessionStorage.getItem("latest_linkedin_strategy");
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  });
+  const [role, setRole] = useState(() => cachedState?.role || "Software Engineer");
   const [resumeRole, setResumeRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [strategy, setStrategy] = useState<LinkedInStrategy | null>(null);
+  const [strategy, setStrategy] = useState<LinkedInStrategy | null>(() => cachedState?.strategy || null);
 
   useEffect(() => {
-    getMarketConfig()
-      .then((data) => {
-        setConfig(data);
-        if (data.roles?.length && !role) setRole(data.roles[0]);
-      })
-      .catch(console.error);
+    let cancelled = false;
+    const hasCachedSelection = Boolean(cachedState?.strategy && cachedState?.role);
 
-    getUserStats()
-      .then((stats) => {
-        if (stats?.lastResumeAnalysis?.target_role) {
-          const target = stats.lastResumeAnalysis.target_role;
-          setRole(target);
-          setResumeRole(target);
+    Promise.allSettled([getMarketConfig(), getUserStats()]).then(([cfgRes, statsRes]) => {
+      if (cancelled) return;
+      const target =
+        statsRes.status === "fulfilled"
+          ? statsRes.value?.lastResumeAnalysis?.target_role || statsRes.value?.lastResumeAnalysis?.analysis?.target_role
+          : null;
+
+      if (cfgRes.status === "fulfilled" && cfgRes.value) {
+        setConfig(cfgRes.value);
+        if (!hasCachedSelection && !target && cfgRes.value.roles?.length) {
+          setRole(cfgRes.value.roles[0]);
         }
-      })
-      .catch(console.error);
-  }, []);
+      }
+
+      if (target) {
+        setResumeRole(target);
+        if (!hasCachedSelection) {
+          setRole(target);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cachedState]);
 
   const handleOptimize = async () => {
     if (!role) return toast.error("Please select a target role");
     setLoading(true);
-    setStrategy(null);
     try {
       const data = await optimizeLinkedin(role);
-      setStrategy(data.strategy || data);
+      const nextStrategy = data.strategy || data;
+      setStrategy(nextStrategy);
+      try {
+        sessionStorage.setItem("latest_linkedin_strategy", JSON.stringify({ role, strategy: nextStrategy }));
+      } catch {
+        // ignore storage errors
+      }
+      window.dispatchEvent(new Event("rateLimitUpdated"));
       toast.success("LinkedIn Strategy Generated!");
     } catch (err: any) {
-      toast.error(err.message || "Optimization failed");
+      if (err?.response?.status !== 429) {
+        const detail = err?.response?.data?.detail;
+        toast.error((typeof detail === "string" && detail) || err?.message || "Optimization failed");
+      }
     } finally {
       setLoading(false);
     }
@@ -72,16 +102,17 @@ export default function LinkedInPage() {
         )}
 
         <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
+          <label htmlFor="linkedin-role-select" className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
             Target Career Title
           </label>
           <select
+            id="linkedin-role-select"
             value={role}
             onChange={(e) => setRole(e.target.value)}
             className="w-full bg-slate-900 border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
           >
             {role && config?.roles && !config.roles.includes(role) && (
-              <option value={role}>{role} (From Resume)</option>
+              <option value={role}>{role}{resumeRole === role ? " (From Resume)" : ""}</option>
             )}
             {(config?.roles || [
               "Software Engineer",
@@ -99,6 +130,7 @@ export default function LinkedInPage() {
         </div>
 
         <button
+          type="button"
           onClick={handleOptimize}
           disabled={loading}
           className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-xs transition-all shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 disabled:opacity-50"

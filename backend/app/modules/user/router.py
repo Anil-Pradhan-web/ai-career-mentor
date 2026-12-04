@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -11,10 +11,11 @@ router = APIRouter()
 
 @router.get("/stats", summary="Get user dashboard stats from DB")
 async def get_user_stats(
+    tz_offset: int = Query(0, ge=-840, le=840, description="Client UTC offset in minutes (Date.getTimezoneOffset())"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return service.get_user_dashboard_stats(current_user, db)
+    return service.get_user_dashboard_stats(current_user, db, tz_offset=tz_offset)
 
 
 @router.get("/profile", summary="Get current user profile")

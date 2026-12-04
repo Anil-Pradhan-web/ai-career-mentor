@@ -14,12 +14,6 @@ export interface RagBenchmarks {
     skills_match_rate?: number;
 }
 
-export interface BulletImprovement {
-    original: string;
-    improved: string;
-    reason?: string;
-}
-
 export interface PrioritizedGaps {
     critical: string[];
     differentiators: string[];
@@ -27,6 +21,7 @@ export interface PrioritizedGaps {
 }
 
 export interface ResumeAnalysis {
+    target_role?: string;
     technical_skills: string[];
     soft_skills: string[];
     years_of_experience: number;
@@ -41,7 +36,6 @@ export interface ResumeAnalysis {
         formatting_and_length: number;
     };
     rag_benchmarks?: RagBenchmarks;
-    bullet_improvements?: BulletImprovement[];
     prioritized_gaps?: PrioritizedGaps;
     recruiter_pitch?: string;
 }

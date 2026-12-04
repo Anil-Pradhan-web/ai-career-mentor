@@ -4,14 +4,14 @@ import { FileText, Mic, Map, TrendingUp, Share2 } from "lucide-react";
 const CORE_TOOLS = [
   {
     title: "Resume & ATS Diagnostic",
-    desc: "Scores keyword alignment against target role benchmarks, highlights missing skills accurately, and rewrites weak bullets into grounded Google XYZ phrasing.",
+    desc: "Scores keyword alignment against target role benchmarks, highlights prioritized skill gaps accurately, and generates a tailored 30-second recruiter pitch.",
     icon: FileText,
     tag: "PDF Audit",
     span: "md:col-span-3",
   },
   {
     title: "Technical & Behavioral Mock",
-    desc: "Practice 6-round realistic loops or 5-step topic drills with an adaptive AI interviewer, Edge-TTS voice playback, Monaco code IDE, and a 360° scorecard.",
+    desc: "Practice 6-round adaptive mock interviews across 100 company profiles with an AI interviewer, Edge-TTS voice playback, Monaco code IDE, and a 360° scorecard.",
     icon: Mic,
     tag: "Voice + Code IDE",
     span: "md:col-span-3",
@@ -25,9 +25,9 @@ const CORE_TOOLS = [
   },
   {
     title: "Live Market Intelligence",
-    desc: "Queries live Tavily and Serper search results to surface regional salary bands, active hiring companies, skill frequency, and negotiation playbooks.",
+    desc: "Queries live Tavily search results to surface regional salary bands, active hiring companies, skill frequency, and negotiation playbooks.",
     icon: TrendingUp,
-    tag: "Tavily + Serper",
+    tag: "Tavily Search",
     span: "md:col-span-2",
   },
   {

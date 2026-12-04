@@ -632,3 +632,79 @@ class TestUserSlice:
         assert data["todayActionCount"] >= 1
         assert data["weeklyActivity"][-1]["actions"] >= 1
         assert data["activityLog"][0]["time"].endswith("Z")
+
+    def test_user_stats_quotas_and_cooldowns_persist_from_activity_log(self, client, register_user, db):
+        user = register_user()
+        from datetime import datetime, timedelta, timezone
+        from app.models.models import User, Resume
+        from app.core.rate_limit import reset_in_memory_fallbacks
+
+        u = db.query(User).filter(User.email == user["email"]).first()
+        now = datetime.now(timezone.utc)
+        db.add(Resume(
+            user_id=u.id,
+            filename="candidate_cv.pdf",
+            parsed_content={"target_role": "Backend Developer", "ats_score": 82},
+        ))
+        db.add_all([
+            ActivityLog(
+                user_id=u.id,
+                action="Researched Market for Backend Developer",
+                feature="market",
+                created_at=now,
+            ),
+            ActivityLog(
+                user_id=u.id,
+                action="Analyzed Resume",
+                feature="resume",
+                created_at=now - timedelta(days=2),
+            ),
+            ActivityLog(
+                user_id=u.id,
+                action="Generated Roadmap for Backend Developer (Fallback)",
+                feature="roadmap",
+                created_at=now,
+            ),
+        ])
+        db.commit()
+
+        reset_in_memory_fallbacks()
+
+        response = client.get("/user/stats", headers=user["headers"])
+        assert response.status_code == 200
+        data = response.json()
+        assert data["lastResumeFilename"] == "candidate_cv.pdf"
+        assert data["usageToday"]["market"] >= 1
+        assert data["usageToday"]["roadmap"] == 0  # Fallback run does not consume quota
+        assert data["usageToday"]["resume"] >= 1
+        assert data["gapBlocks"].get("resume", 0) > 2 * 86400
+        market_logs = [entry for entry in data["activityLog"] if "Market" in entry["label"]]
+        assert market_logs and market_logs[0]["color"] == "#10b981"
+
+    def test_user_stats_tz_offset_day_bucketing(self, client, register_user, db):
+        user = register_user()
+        from datetime import datetime, timedelta, timezone
+        from app.models.models import User
+
+        u = db.query(User).filter(User.email == user["email"]).first()
+        now_utc = datetime.now(timezone.utc)
+        ist_today_start_utc = (now_utc + timedelta(minutes=330)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        ) - timedelta(minutes=330)
+        # 00:10 AM IST today == 18:40 UTC previous UTC day when IST date == UTC date,
+        # or test when UTC date differs by logging inside the 00:00..05:30 IST window.
+        early_ist_utc = ist_today_start_utc + timedelta(minutes=10)
+        db.add(ActivityLog(
+            user_id=u.id,
+            action="Started Mock Interview for Software Engineer",
+            feature="interview",
+            created_at=early_ist_utc,
+        ))
+        db.commit()
+
+        res_ist = client.get("/user/stats", params={"tz_offset": -330}, headers=user["headers"])
+        assert res_ist.status_code == 200
+        ist_data = res_ist.json()
+        assert ist_data["weeklyActivity"][-1]["actions"] >= 1
+        assert ist_data["todayActionCount"] >= 1
+        assert ist_data["streak"] >= 1

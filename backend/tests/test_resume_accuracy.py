@@ -108,8 +108,9 @@ class TestRagAlignmentAndBenchmarks:
 class TestServicePostProcessingAndPrompt:
     def test_prompt_enforces_no_fabricated_numbers_or_ide_gaps(self):
         prompt_lower = _RESUME_SYSTEM_PROMPT.lower()
-        assert "placeholder" in prompt_lower or "[x" in prompt_lower
-        assert "never invent" in prompt_lower or "no invented numbers" in prompt_lower
+        assert "never hallucinate" in prompt_lower
+        assert "no invented numbers" in prompt_lower
+        assert "bullet_improvements" not in prompt_lower
         assert "vs code" in prompt_lower or "ide" in prompt_lower
 
     def test_filter_false_gaps_removes_ide_tools_and_satisfied_skills(self):
@@ -153,13 +154,6 @@ class TestServicePostProcessingAndPrompt:
                 "formatting_and_length": 12,
             },
             rag_benchmarks=None,
-            bullet_improvements=[
-                {
-                    "original": "Engineered a FastAPI backend.",
-                    "improved": "Engineered a FastAPI backend handling [X] requests/sec with [Y]% lower latency.",
-                    "reason": "Structured with XYZ impact and explicit placeholders.",
-                }
-            ],
             prioritized_gaps={
                 "critical": ["System Design", "RESTful APIs"],
                 "differentiators": [
@@ -206,12 +200,10 @@ class TestServicePostProcessingAndPrompt:
             )
 
         assert result["_is_fallback"] is True
-        bullets = result["bullet_improvements"]
-        assert len(bullets) >= 1
-        joined = " ".join(b.get("improved", "") for b in bullets)
-        assert "35%" not in joined
-        assert "10k+" not in joined
-        assert "[" in joined and "]" in joined
+        assert "bullet_improvements" not in result
+        pitch = result.get("recruiter_pitch", "")
+        assert "35%" not in pitch
+        assert "10k+" not in pitch
 
 
 STUDENT_FRESHER_RESUME = """
@@ -310,13 +302,6 @@ Built FastAPI microservices and PostgreSQL pipelines.
                     "action_verbs": 16,
                     "formatting_and_length": 14,
                 },
-                bullet_improvements=[
-                    {
-                        "original": "Streamed live inspection status via SSE.",
-                        "improved": "Streamed live inspection status via SSE to cut operator wait time by [X%].",
-                        "reason": "Adds measurable latency impact.",
-                    }
-                ],
                 prioritized_gaps={
                     "critical": ["System design experience"],
                     "differentiators": ["NoSQL database proficiency", "System design experience (large-scale architecture)"],
@@ -334,6 +319,7 @@ Built FastAPI microservices and PostgreSQL pipelines.
             )
 
         assert '"ats_score": 75' not in captured["system_prompt"]
+        assert "bullet_improvements" not in captured["system_prompt"]
         assert "Deterministic ATS Baseline:" in captured["user_content"]
         assert result["years_of_experience"] == 0.0
         assert result["prioritized_gaps"]["critical"] == ["System design experience"]

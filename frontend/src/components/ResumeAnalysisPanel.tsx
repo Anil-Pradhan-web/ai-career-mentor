@@ -1,6 +1,4 @@
-"use client";
-
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
     Sparkles,
@@ -131,10 +129,15 @@ function isBenchmarkMatched(
     return false;
 }
 
-function dedupeStrings(items: string[]): string[] {
+function toStringArray(items: unknown): string[] {
+    if (!Array.isArray(items)) return [];
+    return items.filter((item): item is string => typeof item === "string");
+}
+
+function dedupeStrings(items: unknown): string[] {
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const item of items) {
+    for (const item of toStringArray(items)) {
         const clean = item.trim();
         const key = clean.toLowerCase();
         if (clean && !seen.has(key)) {
@@ -164,29 +167,6 @@ function scoreTone(score: number | undefined): { label: string; color: string; b
     return { label: "Needs Core Role Alignment", color: "var(--accent-rose)", bg: "rgba(239,68,68,0.12)", border: "rgba(239,68,68,0.35)" };
 }
 
-function renderTextWithPlaceholders(text: string) {
-    const parts = text.split(/(\[[^\]]+\])/g);
-    return parts.map((part, idx) =>
-        part.startsWith("[") && part.endsWith("]") ? (
-            <span
-                key={idx}
-                style={{
-                    color: "var(--accent-amber)",
-                    background: "rgba(245,158,11,0.14)",
-                    padding: "1px 5px",
-                    borderRadius: "4px",
-                    fontWeight: 600,
-                }}
-                title="Replace with your verified measurement"
-            >
-                {part}
-            </span>
-        ) : (
-            <span key={idx}>{part}</span>
-        )
-    );
-}
-
 function BreakdownBar({ label, value, max, color }: { label: string; value: number; max: number; color: string }) {
     const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
     return (
@@ -197,7 +177,14 @@ function BreakdownBar({ label, value, max, color }: { label: string; value: numb
                     {value}/{max} ({pct}%)
                 </span>
             </div>
-            <div style={{ height: "6px", borderRadius: "999px", background: "var(--border-subtle)", overflow: "hidden" }}>
+            <div
+                role="progressbar"
+                aria-label={label}
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                style={{ height: "6px", borderRadius: "999px", background: "var(--border-subtle)", overflow: "hidden" }}
+            >
                 <div
                     style={{
                         height: "100%",
@@ -215,25 +202,39 @@ function BreakdownBar({ label, value, max, color }: { label: string; value: numb
 export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
     const [expanded, setExpanded] = useState(true);
     const [copiedPitch, setCopiedPitch] = useState(false);
-    const [copiedBulletIdx, setCopiedBulletIdx] = useState<number | null>(null);
+    const pitchTimerRef = useRef<number | null>(null);
+
+    useEffect(() => {
+        return () => {
+            if (pitchTimerRef.current !== null) window.clearTimeout(pitchTimerRef.current);
+        };
+    }, []);
 
     const {
-        technical_skills = [],
-        soft_skills = [],
+        technical_skills,
+        soft_skills,
         years_of_experience = 0,
-        experience_breakdown = [],
-        top_strengths = [],
-        skill_gaps = [],
+        experience_breakdown,
+        top_strengths,
+        skill_gaps,
         ats_score,
         ats_score_breakdown,
         rag_benchmarks,
-        bullet_improvements = [],
         prioritized_gaps,
         recruiter_pitch,
     } = analysis || {};
 
     const cleanTechSkills = dedupeStrings(technical_skills);
     const cleanSoftSkills = dedupeStrings(soft_skills);
+    const safeExperienceBreakdown = toStringArray(experience_breakdown);
+    const safeTopStrengths = toStringArray(top_strengths);
+    const safeSkillGaps = toStringArray(skill_gaps);
+    const safeGoldSkills = toStringArray(rag_benchmarks?.gold_standard_skills);
+    const safeCoreConcepts = toStringArray(rag_benchmarks?.core_concepts);
+    const safeToolchain = toStringArray(rag_benchmarks?.common_toolchain);
+    const safeMatchedGold = toStringArray(rag_benchmarks?.matched_gold_skills);
+    const safeMatchedConcepts = toStringArray(rag_benchmarks?.matched_core_concepts);
+    const safeMatchedToolchain = toStringArray(rag_benchmarks?.matched_toolchain);
     const skillsLower = new Set(cleanTechSkills.map((s) => s.toLowerCase()));
 
     const bdKeywords = safeBreakdownValue(ats_score_breakdown, "keywords");
@@ -241,16 +242,12 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
     const bdActionVerbs = safeBreakdownValue(ats_score_breakdown, "action_verbs");
     const bdFormatting = safeBreakdownValue(ats_score_breakdown, "formatting_and_length");
 
-    const filteredToolchain = rag_benchmarks
-        ? rag_benchmarks.common_toolchain.filter((t) => !TRIVIAL_IDES.has(t.trim().toLowerCase()))
-        : [];
+    const filteredToolchain = safeToolchain.filter((t) => !TRIVIAL_IDES.has(t.trim().toLowerCase()));
 
-    const goldMatchedCount = rag_benchmarks
-        ? rag_benchmarks.gold_standard_skills.filter((s) =>
-            isBenchmarkMatched(s, skillsLower, rag_benchmarks.matched_gold_skills)
-        ).length
-        : 0;
-    const goldTotal = rag_benchmarks ? rag_benchmarks.gold_standard_skills.length : 0;
+    const goldMatchedCount = safeGoldSkills.filter((s) =>
+        isBenchmarkMatched(s, skillsLower, safeMatchedGold)
+    ).length;
+    const goldTotal = safeGoldSkills.length;
     const skillMatchPercent =
         typeof rag_benchmarks?.skills_match_rate === "number"
             ? rag_benchmarks.skills_match_rate
@@ -260,9 +257,9 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
 
     // Combine prioritized_gaps + remaining skill_gaps without duplicating core concepts across tiers
     const seenGapKeys = new Set<string>();
-    const takeUniqueGaps = (items: string[]): string[] => {
+    const takeUniqueGaps = (items: unknown): string[] => {
         const out: string[] = [];
-        for (const item of items) {
+        for (const item of toStringArray(items)) {
             const clean = item.trim();
             if (!clean || TRIVIAL_IDES.has(clean.toLowerCase()) || isBenchmarkMatched(clean, skillsLower)) {
                 continue;
@@ -276,9 +273,21 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
         return out;
     };
 
-    const criticalGaps = takeUniqueGaps(prioritized_gaps?.critical || []);
-    const differentiatorGaps = takeUniqueGaps(prioritized_gaps?.differentiators || []);
-    const bonusGaps = takeUniqueGaps([...(prioritized_gaps?.bonus || []), ...skill_gaps]);
+    const criticalGaps = takeUniqueGaps(prioritized_gaps?.critical);
+    const differentiatorGaps = takeUniqueGaps(prioritized_gaps?.differentiators);
+    const bonusGaps = takeUniqueGaps([...toStringArray(prioritized_gaps?.bonus), ...safeSkillGaps]);
+
+    const handleCopyPitch = async (text: string) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopiedPitch(true);
+            toast.success("Elevator pitch copied!");
+            if (pitchTimerRef.current !== null) window.clearTimeout(pitchTimerRef.current);
+            pitchTimerRef.current = window.setTimeout(() => setCopiedPitch(false), 2000);
+        } catch {
+            toast.error("Clipboard access denied.");
+        }
+    };
 
     const tone = scoreTone(ats_score);
     const expLabel =
@@ -308,8 +317,8 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                     >
                         <Sparkles size={17} color="var(--brand-light)" />
                     </div>
-                    <div>
-                        <h2 className="font-display" style={{ fontSize: "1.1rem", fontWeight: 700, color: "var(--fg-primary)" }}>
+                    <div style={{ minWidth: 0 }}>
+                        <h2 className="font-display" style={{ fontSize: "1.1rem", fontWeight: 700, color: "var(--fg-primary)", wordBreak: "break-word" }}>
                             {filename}
                         </h2>
                         <p style={{ fontSize: "12px", color: "var(--fg-muted)" }}>
@@ -318,7 +327,7 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                     </div>
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                     <div
                         style={{
                             padding: "6px 14px",
@@ -333,6 +342,8 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                         ATS Score: {ats_score ?? "N/A"}/100 · {tone.label}
                     </div>
                     <button
+                        type="button"
+                        aria-expanded={expanded}
                         onClick={() => setExpanded((v) => !v)}
                         className="btn btn-ghost"
                         style={{ gap: "6px", fontSize: "12.5px", padding: "6px 12px" }}
@@ -349,7 +360,7 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
             {expanded && (
                 <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
                     {/* BAND 1: Executive Overview (Score Breakdown + Experience & Snapshot) */}
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "16px" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "16px" }}>
                         {ats_score_breakdown && (
                             <div className="glass" style={{ padding: "22px", borderRadius: "14px", display: "flex", flexDirection: "column", gap: "14px" }}>
                                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -415,9 +426,9 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                                 </div>
                             </div>
 
-                            {experience_breakdown && experience_breakdown.length > 0 && (
+                            {safeExperienceBreakdown.length > 0 && (
                                 <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
-                                    {experience_breakdown.slice(0, 3).map((exp, idx) => (
+                                    {safeExperienceBreakdown.slice(0, 3).map((exp, idx) => (
                                         <p key={idx} style={{ fontSize: "12px", color: "var(--fg-secondary)", lineHeight: 1.4 }}>
                                             • {exp}
                                         </p>
@@ -456,14 +467,14 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                                         </span>
                                     </div>
 
-                                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "16px" }}>
+                                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: "16px" }}>
                                         <div>
                                             <h4 style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--fg-secondary)", marginBottom: "8px", display: "flex", alignItems: "center", gap: "6px" }}>
                                                 <CheckCircle2 size={14} color="var(--accent-emerald)" /> Core Skills
                                             </h4>
                                             <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                                                {rag_benchmarks.gold_standard_skills.map((skill) => {
-                                                    const matched = isBenchmarkMatched(skill, skillsLower, rag_benchmarks.matched_gold_skills);
+                                                {safeGoldSkills.map((skill) => {
+                                                    const matched = isBenchmarkMatched(skill, skillsLower, safeMatchedGold);
                                                     return (
                                                         <span
                                                             key={skill}
@@ -489,8 +500,8 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                                                 Core Concepts
                                             </h4>
                                             <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                                                {rag_benchmarks.core_concepts.map((concept) => {
-                                                    const matched = isBenchmarkMatched(concept, skillsLower, rag_benchmarks.matched_core_concepts);
+                                                {safeCoreConcepts.map((concept) => {
+                                                    const matched = isBenchmarkMatched(concept, skillsLower, safeMatchedConcepts);
                                                     return (
                                                         <span
                                                             key={concept}
@@ -517,7 +528,7 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                                             </h4>
                                             <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                                                 {filteredToolchain.map((tool) => {
-                                                    const matched = isBenchmarkMatched(tool, skillsLower, rag_benchmarks.matched_toolchain);
+                                                    const matched = isBenchmarkMatched(tool, skillsLower, safeMatchedToolchain);
                                                     return (
                                                         <span
                                                             key={tool}
@@ -540,7 +551,7 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                                     </div>
 
                                     {rag_benchmarks.experience_benchmarks && (
-                                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "12px", borderTop: "1px solid var(--border-subtle)", paddingTop: "14px" }}>
+                                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: "12px", borderTop: "1px solid var(--border-subtle)", paddingTop: "14px" }}>
                                             <div style={{ padding: "12px 14px", borderRadius: "10px", background: years_of_experience < 3 ? "rgba(59,130,246,0.06)" : "var(--bg-surface)", border: `1px solid ${years_of_experience < 3 ? "rgba(59,130,246,0.3)" : "var(--border-subtle)"}` }}>
                                                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
                                                     <span style={{ fontSize: "12px", fontWeight: 700, color: years_of_experience < 3 ? "var(--brand-light)" : "var(--fg-muted)", display: "flex", alignItems: "center", gap: "5px" }}>
@@ -590,7 +601,7 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                                         Strong alignment — no major gaps detected for this role.
                                     </p>
                                 ) : (
-                                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" }}>
+                                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: "12px" }}>
                                         <div style={{ padding: "12px 14px", borderRadius: "10px", background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.22)" }}>
                                             <span style={{ fontSize: "11px", fontWeight: 700, color: "var(--accent-rose)", textTransform: "uppercase" }}>Must-Have First</span>
                                             <ul style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -623,58 +634,9 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                         </div>
                     )}
 
-                    {/* BAND 3: Bullet Upgrades + Strengths & Elevator Pitch */}
-                    {bullet_improvements.length > 0 && (
-                        <div className="glass" style={{ padding: "24px", borderRadius: "16px", display: "flex", flexDirection: "column", gap: "14px" }}>
-                            <div>
-                                <h3 className="font-display" style={{ fontSize: "1rem", fontWeight: 700, color: "var(--fg-primary)" }}>
-                                    Resume Bullet Upgrades (Google XYZ Format)
-                                </h3>
-                                <p style={{ fontSize: "12px", color: "var(--fg-muted)" }}>
-                                    Preserves your verified numbers — replace any highlighted [placeholders] with your true measurements before pasting.
-                                </p>
-                            </div>
-                            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                                {bullet_improvements.map((b, i) => (
-                                    <div key={i} style={{ padding: "14px 16px", borderRadius: "12px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", display: "flex", flexDirection: "column", gap: "10px" }}>
-                                        <div>
-                                            <span style={{ fontSize: "10.5px", fontWeight: 700, color: "var(--fg-muted)", textTransform: "uppercase" }}>Original</span>
-                                            <p style={{ fontSize: "12.5px", color: "var(--fg-muted)", marginTop: "2px", lineHeight: 1.45 }}>"{b.original}"</p>
-                                        </div>
-                                        <div style={{ padding: "11px 13px", borderRadius: "8px", background: "rgba(16,185,129,0.06)", border: "1px solid rgba(16,185,129,0.22)" }}>
-                                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
-                                                <span style={{ fontSize: "10.5px", fontWeight: 700, color: "var(--accent-emerald)", textTransform: "uppercase" }}>Upgraded Rewrite</span>
-                                                <button
-                                                    onClick={() => {
-                                                        navigator.clipboard.writeText(b.improved);
-                                                        setCopiedBulletIdx(i);
-                                                        toast.success("Copied rewritten bullet!");
-                                                        setTimeout(() => setCopiedBulletIdx(null), 2000);
-                                                    }}
-                                                    className="btn btn-ghost"
-                                                    style={{ padding: "2px 8px", fontSize: "11px", height: "auto" }}
-                                                >
-                                                    {copiedBulletIdx === i ? <Check size={12} color="var(--accent-emerald)" /> : <Copy size={12} />}
-                                                    {copiedBulletIdx === i ? "Copied" : "Copy"}
-                                                </button>
-                                            </div>
-                                            <p style={{ fontSize: "13px", color: "var(--fg-primary)", fontWeight: 500, lineHeight: 1.5 }}>
-                                                "{renderTextWithPlaceholders(b.improved)}"
-                                            </p>
-                                            {b.reason && (
-                                                <p style={{ fontSize: "11.5px", color: "var(--fg-secondary)", marginTop: "6px" }}>
-                                                    {b.reason}
-                                                </p>
-                                            )}
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: "16px" }}>
-                        {top_strengths.length > 0 && (
+                    {/* BAND 3: Strengths & Elevator Pitch */}
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 290px), 1fr))", gap: "16px" }}>
+                        {safeTopStrengths.length > 0 && (
                             <div className="glass" style={{ padding: "22px", borderRadius: "14px", display: "flex", flexDirection: "column", gap: "12px" }}>
                                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                                     <Trophy size={16} color="var(--accent-amber)" />
@@ -683,7 +645,7 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                                     </h3>
                                 </div>
                                 <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                                    {top_strengths.map((s, i) => (
+                                    {safeTopStrengths.map((s, i) => (
                                         <div key={i} style={{ fontSize: "12.5px", color: "var(--fg-secondary)", lineHeight: 1.45, display: "flex", gap: "8px" }}>
                                             <span style={{ fontWeight: 700, color: "var(--accent-amber)" }}>{i + 1}.</span>
                                             <span>{s}</span>
@@ -701,12 +663,9 @@ export default function ResumeAnalysisPanel({ analysis, filename }: Props) {
                                             <Sparkles size={14} /> 30-Second Elevator Pitch
                                         </span>
                                         <button
-                                            onClick={() => {
-                                                navigator.clipboard.writeText(recruiter_pitch);
-                                                setCopiedPitch(true);
-                                                toast.success("Elevator pitch copied!");
-                                                setTimeout(() => setCopiedPitch(false), 2000);
-                                            }}
+                                            type="button"
+                                            aria-label="Copy 30-second elevator pitch"
+                                            onClick={() => handleCopyPitch(recruiter_pitch)}
                                             className="btn btn-ghost"
                                             style={{ padding: "3px 9px", fontSize: "11.5px", height: "auto" }}
                                         >

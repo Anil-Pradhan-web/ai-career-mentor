@@ -76,7 +76,7 @@ def run_market_agent(
     provider: Optional[str] = None,
 ) -> dict:
     """
-    Normalize retrieved market intelligence while strictly preserving live Tavily/Serper data.
+    Normalize retrieved market intelligence while strictly preserving live Tavily search data.
     Never overwrites live search metrics or injects canned mock/boilerplate strings.
     """
     if deterministic_data.get("is_live") is False:

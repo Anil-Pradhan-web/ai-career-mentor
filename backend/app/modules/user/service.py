@@ -1,18 +1,28 @@
+from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 import json
 from sqlalchemy.orm import Session
-from sqlalchemy import func
 
+from app.core.config import settings
 from app.modules.auth.models import User
 from app.modules.user.models import ActivityLog
 from app.core.rate_limit import (
     get_usage,
-    is_gap_blocked,
     get_gap_block_remaining_seconds,
     DAILY_LIMITS,
     GAP_BLOCK_DAYS,
 )
+
+
+def _to_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _is_quota_activity(action: Optional[str]) -> bool:
+    return not (action or "").strip().endswith("(Fallback)")
 
 
 def log_activity(db: Session, user_id: str, action: str, feature: str) -> ActivityLog:
@@ -24,11 +34,18 @@ def log_activity(db: Session, user_id: str, action: str, feature: str) -> Activi
     return log
 
 
-def get_user_dashboard_stats(current_user: User, db: Session) -> Dict[str, Any]:
+def get_user_dashboard_stats(
+    current_user: User,
+    db: Session,
+    tz_offset: int = 0,
+) -> Dict[str, Any]:
     """Calculate and return full dashboard stats for current user."""
     from app.models.models import Resume, CareerRoadmap, InterviewSession
+
     now = datetime.now(timezone.utc)
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    utc_today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    tz_delta = timedelta(minutes=tz_offset)
+    local_today = (now - tz_delta).date()
 
     def iso_z(dt: Optional[datetime]) -> Optional[str]:
         if not dt:
@@ -92,76 +109,75 @@ def get_user_dashboard_stats(current_user: User, db: Session) -> Dict[str, Any]:
         if i.score is not None
     ]
 
-    # 3. Usage & Gap locks
+    # 3. Single-pass ActivityLog aggregation for quotas, cooldowns, charts, and streak
+    all_logs = (
+        db.query(ActivityLog.feature, ActivityLog.action, ActivityLog.created_at)
+        .filter(ActivityLog.user_id == current_user.id)
+        .order_by(ActivityLog.created_at.desc())
+        .all()
+    )
+
+    daily_counts: Counter = Counter()
+    utc_today_feature_counts: Counter = Counter()
+    latest_quota_log_by_feature: Dict[str, datetime] = {}
+
+    for feature, action, created_at in all_logs:
+        if not created_at:
+            continue
+        created_utc = _to_utc(created_at)
+        local_date = (created_utc - tz_delta).date()
+        daily_counts[local_date] += 1
+
+        if _is_quota_activity(action):
+            if created_utc >= utc_today_start:
+                utc_today_feature_counts[feature] += 1
+            if feature and feature not in latest_quota_log_by_feature:
+                latest_quota_log_by_feature[feature] = created_utc
+
     usage_today = {}
     for feature in DAILY_LIMITS.keys():
-        usage_today[feature] = get_usage(current_user.id, feature)
+        usage_today[feature] = max(
+            get_usage(current_user.id, feature),
+            utc_today_feature_counts.get(feature, 0),
+        )
 
-    rate_limit_today_sum = sum(usage_today.values())
+    raw_today_usage_sum = sum(usage_today.values())
     career_report_depth_today = 100 if usage_today.get("full_analysis", 0) > 0 else 0
 
-    for f in GAP_BLOCK_DAYS.keys():
-        if is_gap_blocked(current_user.id, f):
-            usage_today[f] = DAILY_LIMITS.get(f, 1)
-
-    gap_blocks = {}
-    for f in GAP_BLOCK_DAYS.keys():
+    gap_blocks: Dict[str, int] = {}
+    for f, block_days in GAP_BLOCK_DAYS.items():
         remaining = get_gap_block_remaining_seconds(current_user.id, f)
-        if remaining is not None:
+        if remaining is None and f in latest_quota_log_by_feature:
+            expires_at = latest_quota_log_by_feature[f] + timedelta(days=block_days)
+            db_remaining = int((expires_at - now).total_seconds())
+            if db_remaining > 0:
+                remaining = db_remaining
+
+        if remaining is not None and remaining > 0:
             gap_blocks[f] = remaining
+            usage_today[f] = max(usage_today.get(f, 0), DAILY_LIMITS.get(f, 1))
 
-    # 3. Weekly activity (last 7 days)
-    seven_days_ago = today_start - timedelta(days=6)
-    weekly_logs = (
-        db.query(
-            func.date(ActivityLog.created_at).label("day"),
-            func.count(ActivityLog.id),
-        )
-        .filter(
-            ActivityLog.user_id == current_user.id,
-            ActivityLog.created_at >= seven_days_ago,
-        )
-        .group_by(func.date(ActivityLog.created_at))
-        .all()
-    )
-
+    # 3.5 Weekly & Monthly activity in requested timezone
+    weekly_start = local_today - timedelta(days=6)
     weekly_activity = []
     for i in range(7):
-        d = seven_days_ago + timedelta(days=i)
-        date_str = d.strftime("%Y-%m-%d")
-        day_name = d.strftime("%a")
-        count = next((cnt for log_date, cnt in weekly_logs if str(log_date) == date_str), 0)
-        weekly_activity.append({"day": day_name, "actions": count})
+        d = weekly_start + timedelta(days=i)
+        weekly_activity.append({"day": d.strftime("%a"), "actions": daily_counts.get(d, 0)})
 
-    db_today_count = int(weekly_activity[-1]["actions"]) if weekly_activity else 0
-    today_action_count = max(db_today_count, rate_limit_today_sum)
+    db_today_count = daily_counts.get(local_today, 0)
+    today_action_count = max(db_today_count, raw_today_usage_sum)
 
-    # 3.5 Monthly activity (last 4 weeks)
-    four_weeks_ago = today_start - timedelta(days=27)
-    monthly_logs = (
-        db.query(
-            func.date(ActivityLog.created_at).label("day"),
-            func.count(ActivityLog.id),
-        )
-        .filter(
-            ActivityLog.user_id == current_user.id,
-            ActivityLog.created_at >= four_weeks_ago,
-        )
-        .group_by(func.date(ActivityLog.created_at))
-        .all()
-    )
-
+    four_weeks_start = local_today - timedelta(days=27)
     monthly_activity = []
     for week_idx in range(4):
-        week_start = four_weeks_ago + timedelta(days=week_idx * 7)
-        week_end = week_start + timedelta(days=6)
-        week_label = f"W{week_idx + 1}"
+        w_start = four_weeks_start + timedelta(days=week_idx * 7)
+        w_end = w_start + timedelta(days=6)
         week_count = sum(
             cnt
-            for log_date, cnt in monthly_logs
-            if str(week_start.date()) <= str(log_date) <= str(week_end.date())
+            for d, cnt in daily_counts.items()
+            if w_start <= d <= w_end
         )
-        monthly_activity.append({"week": week_label, "actions": week_count})
+        monthly_activity.append({"week": f"W{week_idx + 1}", "actions": week_count})
 
     # 4. Recent logs
     recent_logs = (
@@ -174,6 +190,7 @@ def get_user_dashboard_stats(current_user: User, db: Session) -> Dict[str, Any]:
     color_map = {
         "resume": "#818cf8",
         "roadmap": "#34d399",
+        "market": "#10b981",
         "interview": "#f59e0b",
         "linkedin": "#a78bfa",
         "full_analysis": "#06b6d4",
@@ -188,34 +205,29 @@ def get_user_dashboard_stats(current_user: User, db: Session) -> Dict[str, Any]:
     ]
 
     # 5. Streak calculation
-    active_dates = (
-        db.query(func.date(ActivityLog.created_at))
-        .filter(ActivityLog.user_id == current_user.id)
-        .distinct()
-        .all()
-    )
-    active_date_strs = {str(d[0]) for d in active_dates if d[0]}
-
     streak = 0
-    check_date = now.date()
-    if check_date.isoformat() in active_date_strs:
+    check_date = local_today
+    if check_date in daily_counts:
         streak += 1
         check_date -= timedelta(days=1)
-    elif (check_date - timedelta(days=1)).isoformat() in active_date_strs:
+    elif (check_date - timedelta(days=1)) in daily_counts:
         check_date -= timedelta(days=1)
     else:
         check_date = None
 
-    while check_date and check_date.isoformat() in active_date_strs:
+    while check_date and check_date in daily_counts:
         streak += 1
         check_date -= timedelta(days=1)
 
     return {
         "lastResumeAnalysis": resume_analysis,
+        "lastResumeFilename": last_resume.filename if last_resume else None,
+        "lastResumeUploadedAt": iso_z(last_resume.uploaded_at) if last_resume else None,
         "usageToday": usage_today,
         "dailyLimits": DAILY_LIMITS,
         "gapBlockDays": GAP_BLOCK_DAYS,
         "gapBlocks": gap_blocks,
+        "rateLimitBypassed": bool(settings.DEBUG),
         "weeklyActivity": weekly_activity,
         "monthlyActivity": monthly_activity,
         "activityLog": activity_log,

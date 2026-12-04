@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import React, { useCallback, useEffect, useState } from "react";
+import { Link, useOutletContext } from "react-router-dom";
 import {
   FileText,
   Map,
@@ -9,6 +9,8 @@ import {
   Flame,
   Zap,
   CheckCircle2,
+  AlertCircle,
+  RotateCcw,
   Clock,
   ArrowUpRight,
   ChevronRight,
@@ -16,6 +18,7 @@ import {
 import { getUserStats } from "@/services/user";
 import { useAuth } from "@/context/AuthContext";
 import { formatDisplayName } from "@/utils/formatName";
+import type { DashboardOutletContext } from "@/components/layout/DashboardLayout";
 import {
   BarChart,
   Bar,
@@ -83,22 +86,44 @@ function CustomVelocityTooltip({ active, payload, label }: any) {
 
 export default function OverviewPage() {
   const { user } = useAuth();
-  const [stats, setStats] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
+  const [fallbackStats, setFallbackStats] = useState<any>(null);
+  const [fallbackLoading, setFallbackLoading] = useState(!outletCtx);
+  const [fallbackError, setFallbackError] = useState(false);
   const [chartRange, setChartRange] = useState<"7d" | "4w">("7d");
 
-  useEffect(() => {
+  const fetchFallbackStats = useCallback(() => {
+    setFallbackLoading(true);
+    setFallbackError(false);
     getUserStats()
       .then((data) => {
-        setStats(data);
+        setFallbackStats(data);
+        setFallbackError(false);
       })
       .catch((err) => {
         console.error("Failed to load user stats:", err);
+        setFallbackError(true);
       })
       .finally(() => {
-        setLoading(false);
+        setFallbackLoading(false);
       });
   }, []);
+
+  useEffect(() => {
+    if (outletCtx) return;
+    fetchFallbackStats();
+  }, [outletCtx, fetchFallbackStats]);
+
+  const stats = outletCtx ? outletCtx.stats : fallbackStats;
+  const loading = outletCtx ? outletCtx.statsLoading : fallbackLoading;
+  const statsError = outletCtx ? outletCtx.statsError : fallbackError;
+  const handleRetryStats = () => {
+    if (outletCtx) {
+      outletCtx.refreshStats();
+    } else {
+      fetchFallbackStats();
+    }
+  };
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -132,10 +157,16 @@ export default function OverviewPage() {
     lastAtsScore === null
       ? null
       : lastAtsScore >= 80
-        ? "Strong target fit"
-        : lastAtsScore >= 65
-          ? "Competitive baseline"
-          : "Needs keyword optimization";
+        ? "Strong ATS Fit"
+        : lastAtsScore >= 60
+          ? "Competitive — Polish Impact"
+          : "Needs Core Role Alignment";
+  const atsTierColorClass =
+    lastAtsScore !== null && lastAtsScore >= 80
+      ? "text-emerald-400"
+      : lastAtsScore !== null && lastAtsScore >= 60
+        ? "text-amber-400"
+        : "text-rose-400";
 
   const latestRoadmap = Array.isArray(stats?.roadmapHistory) && stats.roadmapHistory.length > 0
     ? stats.roadmapHistory[0]
@@ -171,6 +202,25 @@ export default function OverviewPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
+      {statsError && !loading && !stats && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 text-xs text-rose-300">
+            <AlertCircle size={16} className="shrink-0 text-rose-400" />
+            <span>Unable to load live career telemetry right now. Your backend may still be waking up.</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleRetryStats}
+            className="btn btn-secondary btn-sm self-start sm:self-auto"
+          >
+            <RotateCcw size={13} /> Retry
+          </button>
+        </div>
+      )}
+
       {/* ── Band 1: Contextual Hero Briefing ── */}
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#101C36] via-[#111936] to-[#171636] border border-white/[0.08] p-6 sm:p-7">
         <div
@@ -260,7 +310,7 @@ export default function OverviewPage() {
                     {lastAtsScore}
                     <span className="text-sm text-slate-400 font-normal">/100</span>
                   </div>
-                  <p className={`text-[11px] mt-1.5 flex items-center gap-1 ${lastAtsScore >= 65 ? "text-emerald-400" : "text-amber-400"}`}>
+                  <p className={`text-[11px] mt-1.5 flex items-center gap-1 ${atsTierColorClass}`}>
                     <CheckCircle2 size={12} /> {atsTierLabel}
                   </p>
                 </>
@@ -378,9 +428,19 @@ export default function OverviewPage() {
                 <h3 className="text-sm font-semibold text-slate-100">Daily Quotas &amp; Cooldowns</h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">Click any module to launch</p>
               </div>
-              <span className="text-[10px] text-slate-400 font-mono px-2 py-0.5 rounded bg-slate-900 border border-white/[0.06]">
-                24H Window
-              </span>
+              <div className="flex items-center gap-1.5">
+                {stats?.rateLimitBypassed && (
+                  <span
+                    title="DEBUG=true in backend/.env bypasses HTTP 429 enforcement for local testing"
+                    className="text-[10px] text-amber-300 font-mono px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20"
+                  >
+                    Dev Bypass
+                  </span>
+                )}
+                <span className="text-[10px] text-slate-400 font-mono px-2 py-0.5 rounded bg-slate-900 border border-white/[0.06]">
+                  24H Window
+                </span>
+              </div>
             </div>
 
             <div className="space-y-3.5">
@@ -431,7 +491,7 @@ export default function OverviewPage() {
           </div>
 
           <div className="mt-5 pt-4 border-t border-white/[0.06] text-[11px] text-slate-400 leading-relaxed">
-            Market &amp; LinkedIn reset daily (1/day at 00:00 UTC). Resume ({stats?.gapBlockDays?.resume ?? 5}d), Roadmap ({stats?.gapBlockDays?.roadmap ?? 5}d), and Mock Interview ({stats?.gapBlockDays?.interview ?? 7}d) include multi-day cooldowns.
+            Market ({dailyLimits.market ?? 1}/day) &amp; LinkedIn ({dailyLimits.linkedin ?? 1}/day) reset daily at 00:00 UTC. Resume ({stats?.gapBlockDays?.resume ?? 5}d), Roadmap ({stats?.gapBlockDays?.roadmap ?? 5}d), and Mock Interview ({stats?.gapBlockDays?.interview ?? 5}d) include multi-day cooldowns.
           </div>
         </div>
 
@@ -479,7 +539,7 @@ export default function OverviewPage() {
             ) : (
               <div className="h-52 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={activeChartData} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
+                  <BarChart data={activeChartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
                     <defs>
                       <linearGradient id="velocityBarPeak" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor="#60A5FA" stopOpacity={1} />
@@ -542,7 +602,7 @@ export default function OverviewPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {recentLogs.map((log, i) => (
                   <div
-                    key={i}
+                    key={`${log.label || "log"}-${log.time || i}-${i}`}
                     className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/70 border border-white/[0.05] text-xs"
                   >
                     <div className="flex items-center gap-2 min-w-0">

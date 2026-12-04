@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { Eye, EyeOff, ArrowRight, Mail, Lock, AlertCircle, Shield } from "lucide-react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Eye, EyeOff, ArrowRight, Mail, Lock, AlertCircle, Shield, Loader2 } from "lucide-react";
 import { toast } from "react-hot-toast";
 import { useGoogleLogin } from "@react-oauth/google";
 import AuthInput from "@/components/auth/AuthInput";
@@ -18,41 +18,29 @@ const GoogleIcon = () => (
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { login, googleLogin } = useAuth();
+  const location = useLocation();
+  const { login, googleLogin, isAuthenticated } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email || !password) return setError("Please fill in all fields.");
-    setLoading(true);
-    setError("");
-    try {
-      await login(email, password);
-      toast.success("Welcome back!");
-      navigate("/dashboard");
-    } catch (err: any) {
-      setError(err.response?.data?.detail || err.message || "Invalid credentials.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const redirectTo = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || "/dashboard";
 
   const handleGoogleSuccess = async (tokenResponse: any) => {
     if (!tokenResponse.access_token) return;
-    setLoading(true);
+    setGoogleLoading(true);
     setError("");
     try {
       await googleLogin(tokenResponse.access_token);
       toast.success("Welcome back!");
-      navigate("/dashboard");
+      navigate(redirectTo, { replace: true });
     } catch (err: any) {
       setError(err.response?.data?.detail || "Google Login failed.");
     } finally {
-      setLoading(false);
+      setGoogleLoading(false);
     }
   };
 
@@ -60,6 +48,29 @@ export default function LoginPage() {
     onSuccess: handleGoogleSuccess,
     onError: () => setError("Google login failed."),
   });
+
+  if (isAuthenticated) {
+    return <Navigate to={redirectTo} replace />;
+  }
+
+  const isBusy = loading || googleLoading;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password.trim()) return setError("Please fill in all fields.");
+    setLoading(true);
+    setError("");
+    try {
+      await login(trimmedEmail, password);
+      toast.success("Welcome back!");
+      navigate(redirectTo, { replace: true });
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message || "Invalid credentials.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <div className="min-h-screen flex items-center justify-center relative overflow-hidden p-6 bg-[#090D16]">
@@ -71,9 +82,7 @@ export default function LoginPage() {
         {/* Left Panel */}
         <div className="hidden lg:flex flex-1 flex-col justify-between p-8 bg-gradient-to-b from-blue-600/[0.04] to-transparent border-r border-white/[0.06]">
           <Link to="/" className="flex items-center gap-2.5 no-underline">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white text-base">
-              CM
-            </div>
+            <img src="/icon.svg" alt="CareerMentor.ai" className="w-8 h-8 rounded-lg object-contain" />
             <span className="font-display font-semibold text-sm text-slate-100">
               CareerMentor<span className="text-blue-500">.ai</span>
             </span>
@@ -91,8 +100,8 @@ export default function LoginPage() {
                 <Shield size={16} />
               </div>
               <div>
-                <div className="text-xs font-semibold text-slate-200">Secure Environment</div>
-                <div className="text-[10px] text-slate-500 tracking-wider uppercase font-mono">Multi-Agent Protocol V4.2</div>
+                <div className="text-xs font-semibold text-slate-200">Private Career Workspace</div>
+                <div className="text-[11px] text-slate-400">Encrypted session &amp; personal history</div>
               </div>
             </div>
           </div>
@@ -104,12 +113,12 @@ export default function LoginPage() {
             <div className="mb-7">
               <h1 className="font-display font-bold mb-1 text-2xl text-slate-100 tracking-tight">Sign In</h1>
               <p className="text-slate-400 text-xs">
-                New here? <Link to="/register" className="text-indigo-400 font-semibold underline underline-offset-4 hover:text-indigo-300">Create account</Link>
+                New here? <Link to="/register" className="text-blue-400 font-semibold underline underline-offset-4 hover:text-blue-300">Create account</Link>
               </p>
             </div>
 
             {error && (
-              <div className="flex items-center gap-2.5 mb-5 p-3 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-400">
+              <div role="alert" aria-live="polite" className="flex items-center gap-2.5 mb-5 p-3 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-400">
                 <AlertCircle size={14} className="shrink-0" />
                 <span className="text-xs font-semibold">{error}</span>
               </div>
@@ -120,6 +129,7 @@ export default function LoginPage() {
                 label="Email Address"
                 icon={Mail}
                 type="email"
+                autoComplete="email"
                 placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -130,6 +140,7 @@ export default function LoginPage() {
                   label="Password"
                   icon={Lock}
                   type={showPw ? "text" : "password"}
+                  autoComplete="current-password"
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -137,6 +148,8 @@ export default function LoginPage() {
                 />
                 <button
                   type="button"
+                  aria-label={showPw ? "Hide password" : "Show password"}
+                  aria-pressed={showPw}
                   onClick={() => setShowPw(!showPw)}
                   className="absolute right-3 top-[34px] bg-transparent border-none cursor-pointer text-slate-400 hover:text-slate-200 p-1"
                 >
@@ -144,7 +157,7 @@ export default function LoginPage() {
                 </button>
               </div>
               <div className="pt-2">
-                <AuthButton loading={loading}>
+                <AuthButton loading={loading} disabled={isBusy}>
                   <span className="flex items-center justify-center gap-2">
                     Sign In <ArrowRight size={15} />
                   </span>
@@ -154,16 +167,19 @@ export default function LoginPage() {
 
             <div className="flex items-center gap-3 my-6">
               <div className="flex-1 h-px bg-white/[0.08]" />
-              <span className="text-[10px] font-semibold text-slate-500 tracking-widest uppercase">or</span>
+              <span className="text-[10px] font-semibold text-slate-400 tracking-widest uppercase">or</span>
               <div className="flex-1 h-px bg-white/[0.08]" />
             </div>
 
             <button
               type="button"
+              disabled={isBusy}
+              aria-busy={googleLoading}
               onClick={() => handleGoogleLogin()}
-              className="w-full flex items-center justify-center gap-2.5 py-3 px-4 bg-slate-800/80 hover:bg-slate-800 text-slate-200 border border-white/[0.08] rounded-lg font-medium text-xs transition-colors"
+              className="w-full flex items-center justify-center gap-2.5 py-3 px-4 bg-slate-800/80 hover:bg-slate-800 text-slate-200 border border-white/[0.08] rounded-lg font-medium text-xs transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <GoogleIcon /> Continue with Google
+              {googleLoading ? <Loader2 className="animate-spin" size={16} /> : <GoogleIcon />}
+              <span>{googleLoading ? "Signing in with Google..." : "Continue with Google"}</span>
             </button>
           </div>
         </div>

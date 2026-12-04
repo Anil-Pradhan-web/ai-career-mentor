@@ -1,5 +1,5 @@
 """
-Regression tests for live Tavily+Serper market aggregation, seniority-calibrated
+Regression tests for live Tavily market aggregation, seniority-calibrated
 salary filtering, context-verified skill mention frequencies, employer verification,
 and zero mock/boilerplate guarantees.
 """
@@ -40,12 +40,10 @@ class TestLiveSearchAndRegionGrounding:
         assert sr["max"] < 200000
 
     @pytest.mark.asyncio
-    async def test_get_live_context_runs_tavily_and_serper_together_with_seniority(self, monkeypatch):
+    async def test_get_live_context_runs_tavily_with_seniority(self, monkeypatch):
         monkeypatch.setattr("app.core.market.service.settings.TAVILY_API_KEY", "mock-tavily")
-        monkeypatch.setattr("app.core.market.service.settings.SERPER_API_KEY", "mock-serper")
 
         tavily_queries = []
-        serper_queries = []
 
         async def fake_tavily(client, q):
             tavily_queries.append(q)
@@ -55,17 +53,12 @@ class TestLiveSearchAndRegionGrounding:
                     "title": "Junior Computer Vision Engineer Jobs",
                     "content": "Python OpenCV CA$75k - CA$95k at Qualcomm",
                     "raw_content": "Qualcomm hiring Junior Computer Vision Engineer in Toronto. Skills: Python, C++, OpenCV.",
-                }
-            ]
-
-        async def fake_serper(client, q):
-            serper_queries.append(q)
-            return [
+                },
                 {
                     "url": "https://www.ziprecruiter.com/c/LoopX/Job/CV",
                     "title": "Junior Computer Vision at LoopX",
                     "content": "LoopX is hiring Junior Computer Vision Developer in Toronto ($72K - $88K). Python & PyTorch required.",
-                }
+                },
             ]
 
         async def fake_scrape(client, url):
@@ -73,15 +66,12 @@ class TestLiveSearchAndRegionGrounding:
 
         with (
             patch("app.core.market.service._tavily_query", side_effect=fake_tavily),
-            patch("app.core.market.service._serper_query", side_effect=fake_serper),
             patch("app.core.market.service._scrape_url_content", side_effect=fake_scrape),
         ):
             ctx = await get_live_context("Computer Vision Engineer", "Toronto, Canada", seniority="junior")
 
         assert len(tavily_queries) == 2
-        assert len(serper_queries) == 2
         assert all("Junior" in q for q in tavily_queries)
-        assert all("Junior" in q for q in serper_queries)
         assert "ca.indeed.com/cv-junior-toronto" in ctx
         assert "ziprecruiter.com/c/LoopX/Job/CV" in ctx
         assert "Scraped LoopX Toronto" in ctx
@@ -91,7 +81,6 @@ class TestZeroMockAndSourceGrounding:
     @pytest.mark.asyncio
     async def test_no_search_keys_returns_honest_unavailable_without_mock_boilerplate(self, monkeypatch):
         monkeypatch.setattr("app.core.market.service.settings.TAVILY_API_KEY", "")
-        monkeypatch.setattr("app.core.market.service.settings.SERPER_API_KEY", "")
 
         out = await get_market_intelligence("Computer Vision Engineer", "Toronto, Canada", seniority="Junior")
         assert out["is_live"] is False
@@ -266,3 +255,104 @@ class TestMarketSchemaResilienceAndTokenBudget:
         )
         names = [c["name"] for c in companies]
         assert names == ["Fractal Analytics", "Cognizant"]
+
+
+class TestCrawlSpeedAndGroundedSynthesis:
+    def test_remote_india_resolves_to_inr_and_high_signal_domains_rank_first(self):
+        from app.core.market.service import _score_source_url
+
+        assert _region_for_location("Remote (India Only)")["currency"] == "INR"
+        assert _region_for_location("Gurgaon / Delhi NCR, India")["currency"] == "INR"
+        assert _region_for_location("Remote (US Only)")["currency"] == "USD"
+        assert _score_source_url("https://www.levels.fyi/t/software-engineer", "", "₹24 LPA salary") > _score_source_url(
+            "https://jobschat.ai/jobs/se", "", "view jobs"
+        )
+
+    @pytest.mark.asyncio
+    async def test_tavily_query_retries_once_on_timeout(self, monkeypatch):
+        import httpx
+        from unittest.mock import AsyncMock, MagicMock
+        from app.core.market.service import _tavily_query
+
+        monkeypatch.setattr("app.core.market.service.settings.TAVILY_API_KEY", "mock-tavily")
+
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {"results": [{"url": "https://www.ambitionbox.com/salaries", "title": "ML Salaries", "content": "₹25 LPA"}]}
+
+        mock_client = MagicMock()
+        mock_client.post = AsyncMock(side_effect=[httpx.ReadTimeout("timed out"), ok_resp])
+
+        res = await _tavily_query(mock_client, "Machine Learning Engineer Bengaluru")
+        assert mock_client.post.call_count == 2
+        assert len(res) == 1 and res[0]["url"] == "https://www.ambitionbox.com/salaries"
+
+    @pytest.mark.asyncio
+    async def test_get_live_context_skips_bot_blocked_scrapes(self, monkeypatch):
+        monkeypatch.setattr("app.core.market.service.settings.TAVILY_API_KEY", "mock-tavily")
+        scraped_urls = []
+
+        async def fake_tavily(client, q):
+            return [
+                {"url": "https://www.linkedin.com/jobs/view/123", "title": "LinkedIn Job", "content": "Python ML job"},
+                {"url": "https://www.builtin.com/jobs/ml", "title": "BuiltIn ML", "content": "Short snippet"},
+            ]
+
+        async def fake_scrape(client, url):
+            scraped_urls.append(url)
+            return "Scraped BuiltIn content with PyTorch and Kubernetes"
+
+        with (
+            patch("app.core.market.service._tavily_query", side_effect=fake_tavily),
+            patch("app.core.market.service._scrape_url_content", side_effect=fake_scrape),
+        ):
+            ctx = await get_live_context("Machine Learning Engineer", "Remote (India Only)", seniority="mid")
+
+        assert "https://www.linkedin.com/jobs/view/123" not in scraped_urls
+        assert "https://www.builtin.com/jobs/ml" in scraped_urls
+        assert "Scraped BuiltIn content" in ctx
+
+    @pytest.mark.asyncio
+    async def test_market_intelligence_populates_grounded_tactics_and_signals_when_llm_omits_them(self):
+        fake_context = (
+            "SOURCE: https://www.ambitionbox.com/ml\nTITLE: ML Engineer\n"
+            "CONTENT: Mid-level Machine Learning Engineer in Bengaluru earns ₹24L - ₹38L per annum. Skills: Python, PyTorch.\n\n"
+            "--- LIVE SEARCH RESULT ---\n\n"
+            "SOURCE: https://www.builtin.com/ml\nTITLE: ML Roles\n"
+            "CONTENT: Flipkart hiring ML Engineer with Python, PyTorch, RAG, Kubernetes.\n"
+        )
+        llm_mock = {
+            "salary_range": {"min": 2400000, "max": 3800000, "currency": "INR", "formatted": "₹24.0L – ₹38.0L per annum"},
+            "market_trend": "High demand",
+            "hiring_volume": "50+ open roles",
+            "top_skills_freq": [{"skill": "Python", "frequency": 100}, {"skill": "PyTorch", "frequency": 100}],
+            "hiring_companies": [{"name": "Flipkart", "hiring_volume": "ML platform team"}],
+            "summary": "Strong ML hiring in Bengaluru with ₹24L–₹38L bands.",
+            "negotiation_tactics": None,
+            "emerging_signals": [],
+        }
+        with (
+            patch("app.core.market.service.get_live_context", return_value=fake_context),
+            patch("app.core.market.service._llm_summary", return_value=llm_mock),
+        ):
+            out = await get_market_intelligence("Machine Learning Engineer", "Bengaluru, India", seniority="Mid")
+
+        assert out["negotiation_tactics"] is not None
+        assert "24.0L" in out["negotiation_tactics"]["base_salary_leverage"]
+        assert "CTC" in out["negotiation_tactics"]["equity_and_bonuses"]
+        assert len(out["emerging_signals"]) >= 2
+        assert all(sig["growth_factor"] is None for sig in out["emerging_signals"])
+        assert all(sig["domain"] in ("Python", "PyTorch", "RAG", "Kubernetes") for sig in out["emerging_signals"])
+
+    def test_extract_and_verify_returns_at_least_10_companies_when_present(self):
+        fake_context = (
+            "SOURCE: https://www.ambitionbox.com/jobs\nTITLE: Companies hiring SE\n"
+            "CONTENT: Active hiring across Google, Microsoft, Amazon, Flipkart, Swiggy, Razorpay, "
+            "Uber, Adobe, Atlassian, PhonePe, Zomato, and Cred in Bengaluru.\n"
+        )
+        metrics = extract_metrics_deterministic(fake_context, "Software Engineer", "Bengaluru, India", seniority="mid")
+        names = [c["name"] for c in metrics["hiring_companies"]]
+        assert len(names) >= 10
+        assert len(names) <= 12
+        for expected in ("Google", "Microsoft", "Amazon", "Flipkart", "Swiggy", "Razorpay"):
+            assert expected in names

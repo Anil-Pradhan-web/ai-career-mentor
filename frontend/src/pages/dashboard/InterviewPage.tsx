@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import { History, FileText, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
+import { toast } from "react-hot-toast";
 import { getInterviewHistory, deleteInterview, getInterviewDetails, getUserStats } from "@/services/api";
 import InterviewWizard from "@/components/interview/InterviewWizard";
 import InterviewInterface from "@/components/interview/InterviewInterface";
@@ -62,14 +64,25 @@ export default function InterviewPage() {
     getInterviewHistory().then((data) => setHistory(data.history || [])).catch(console.error);
   }, []);
 
+  useEffect(() => {
+    if (!showResumeModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowResumeModal(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showResumeModal]);
+
   const activateSession = (cfg: ActiveInterviewConfig) => {
     writePersistedSession(cfg);
+    setSelectedSession(null);
     setSessionData(cfg);
     setPendingSession(null);
     setView("active");
   };
 
   const handleStart = async (role: string, company: any) => {
+    setSelectedSession(null);
     const nextConfig: ActiveInterviewConfig = {
       sessionId: crypto.randomUUID(),
       role,
@@ -99,6 +112,7 @@ export default function InterviewPage() {
     setFinalFeedback(feedback);
     setScorecardData(scorecard || null);
     setView("result");
+    window.dispatchEvent(new Event("rateLimitUpdated"));
     getInterviewHistory().then((data) => setHistory(data.history || [])).catch(console.error);
   };
 
@@ -109,8 +123,10 @@ export default function InterviewPage() {
       if (selectedSession && selectedSession.id === id) {
         setSelectedSession(null);
       }
+      toast.success("Session deleted");
     } catch (err) {
       console.error(err);
+      toast.error("Failed to delete interview session");
     }
   };
 
@@ -121,14 +137,21 @@ export default function InterviewPage() {
       setShowHistory(false);
     } catch (err) {
       console.error(err);
+      toast.error("Failed to load session details");
     }
+  };
+
+  const formatDetailDate = (val?: string) => {
+    if (!val) return "Recently";
+    const parsed = new Date(val);
+    return Number.isNaN(parsed.getTime()) ? "Recently" : parsed.toLocaleDateString();
   };
 
   return (
     <div className={`${view === "active" ? "w-full space-y-4" : "max-w-6xl mx-auto space-y-6"} animate-fade-in`}>
       {/* Top action bar when in wizard mode */}
       {view === "wizard" && (
-        <div className="flex items-center justify-between pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
           <div>
             <span className="text-xs font-semibold text-cyan-400 uppercase tracking-wider">AI Simulation Arena</span>
             <h1 className="text-2xl sm:text-3xl font-display font-bold text-slate-100 tracking-tight mt-1">
@@ -138,6 +161,7 @@ export default function InterviewPage() {
 
           {history.length > 0 && (
             <button
+              type="button"
               onClick={() => setShowHistory(true)}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 border border-white/[0.08] hover:border-white/[0.15] text-slate-300 text-xs font-medium transition-colors"
             >
@@ -162,6 +186,7 @@ export default function InterviewPage() {
             writePersistedSession(null);
             setSessionData(null);
             setView("wizard");
+            getInterviewHistory().then((data) => setHistory(data.history || [])).catch(() => {});
           }}
         />
       )}
@@ -207,6 +232,8 @@ export default function InterviewPage() {
               </h2>
             </div>
             <button
+              type="button"
+              aria-label="Close session details"
               onClick={() => setSelectedSession(null)}
               className="p-1.5 rounded-lg text-slate-400 hover:text-white"
             >
@@ -224,7 +251,7 @@ export default function InterviewPage() {
             {selectedSession.status && (
               <span className="capitalize text-slate-400">Status: {selectedSession.status.replace("_", " ")}</span>
             )}
-            <span>Date: {new Date(selectedSession.created_at).toLocaleDateString()}</span>
+            <span>Date: {formatDetailDate(selectedSession.created_at)}</span>
           </div>
 
           <div className="space-y-3 max-h-96 overflow-y-auto p-4 rounded-xl bg-slate-900/60 border border-white/[0.04]">
@@ -251,7 +278,19 @@ export default function InterviewPage() {
                       <ReactMarkdown>{msg.content}</ReactMarkdown>
                     </div>
                   ) : (
-                    <div style={{ whiteSpace: "pre-wrap" }}>{msg.content}</div>
+                    <div className="markdown-content text-xs">
+                      <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    </div>
+                  )}
+                  {msg.problem_card && (msg.problem_card.title || msg.problem_card.statement) && (
+                    <div className="mt-2 p-2.5 rounded-lg bg-[#090D16] border border-cyan-500/25 space-y-1">
+                      {msg.problem_card.title && (
+                        <div className="text-[11px] font-semibold text-cyan-300">{msg.problem_card.title}</div>
+                      )}
+                      {msg.problem_card.statement && (
+                        <div className="text-[11px] text-slate-300 whitespace-pre-wrap">{msg.problem_card.statement}</div>
+                      )}
+                    </div>
                   )}
                 </div>
               ))}
@@ -261,12 +300,20 @@ export default function InterviewPage() {
 
       {/* Resume Check Required Modal */}
       {showResumeModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="resume-required-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowResumeModal(false);
+          }}
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+        >
           <div className="max-w-md w-full p-6 rounded-2xl bg-[#0F172A] border border-white/[0.08] space-y-4 shadow-2xl">
             <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
               <FileText size={20} />
             </div>
-            <h3 className="text-base font-bold text-slate-100">
+            <h3 id="resume-required-title" className="text-base font-bold text-slate-100">
               Resume Analysis Recommended
             </h3>
             <p className="text-xs text-slate-400 leading-relaxed">
@@ -274,6 +321,7 @@ export default function InterviewPage() {
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
+                type="button"
                 onClick={() => {
                   setShowResumeModal(false);
                   if (pendingSession) {
@@ -284,13 +332,16 @@ export default function InterviewPage() {
               >
                 Continue Anyway
               </button>
-              <a
-                href="/dashboard/resume"
-                onClick={() => setPendingSession(null)}
-                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold"
+              <Link
+                to="/dashboard/resume"
+                onClick={() => {
+                  setPendingSession(null);
+                  setShowResumeModal(false);
+                }}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold no-underline"
               >
                 Upload Resume First
-              </a>
+              </Link>
             </div>
           </div>
         </div>

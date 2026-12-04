@@ -10,6 +10,7 @@ import { toast } from "react-hot-toast";
 
 interface Props {
     roadmap: Roadmap;
+    onWeekToggled?: (roadmapId: string | undefined, weekNum: number, completed: boolean) => void;
 }
 
 const YoutubeIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
@@ -42,6 +43,24 @@ const safeString = (val: unknown): string => {
     return String(val);
 };
 
+const safeExternalUrl = (raw?: string): string | null => {
+    if (!raw || typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    return null;
+};
+
+const readCompletedFromStorage = (roleKey: string): number[] => {
+    try {
+        const raw = localStorage.getItem(`roadmap_completed_${roleKey}`);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.filter((n): n is number => typeof n === "number") : [];
+    } catch {
+        return [];
+    }
+};
+
 export const getPracticeSearchUrl = (topic: string, skillGap?: string): string => {
     const cleanTopic = topic.replace(/^week\s*\d+\s*[:\-]\s*/i, "").trim();
     const cleanGap = (skillGap || "").trim();
@@ -53,8 +72,9 @@ export const getPracticeSearchUrl = (topic: string, skillGap?: string): string =
     )}`;
 };
 
-const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
+const RoadmapPanel: React.FC<Props> = ({ roadmap, onWeekToggled }) => {
     const [completedWeeks, setCompletedWeeks] = useState<Record<number, boolean>>({});
+    const [pendingWeeks, setPendingWeeks] = useState<Record<number, boolean>>({});
     const [openHints, setOpenHints] = useState<Record<string, boolean>>({});
 
     const toggleHint = (key: string) => {
@@ -62,7 +82,7 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
     };
 
     useEffect(() => {
-        if (!roadmap || !roadmap.weeks) return;
+        if (!roadmap || !Array.isArray(roadmap.weeks)) return;
         const initialStates: Record<number, boolean> = {};
         let hasDbState = false;
         const dbCompletedWeeks: number[] = [];
@@ -75,52 +95,73 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
         });
         const roleKey = roadmap.target_role ? roadmap.target_role.toLowerCase().replace(/\s+/g, "_") : "default";
         if (hasDbState) {
-            localStorage.setItem(`roadmap_completed_${roleKey}`, JSON.stringify(dbCompletedWeeks));
-            window.dispatchEvent(new Event("roadmapProgressUpdate"));
+            try {
+                localStorage.setItem(`roadmap_completed_${roleKey}`, JSON.stringify(dbCompletedWeeks));
+            } catch {
+                // ignore storage errors
+            }
         } else {
-            const rawCompleted = localStorage.getItem(`roadmap_completed_${roleKey}`);
-            const completedArr: number[] = rawCompleted ? JSON.parse(rawCompleted) : [];
+            const completedArr = readCompletedFromStorage(roleKey);
             completedArr.forEach(w => { initialStates[w] = true; });
         }
         setCompletedWeeks(initialStates);
     }, [roadmap]);
 
     const toggleComplete = async (weekNum: number, forceCompleted?: boolean) => {
-        const isNowComplete = forceCompleted !== undefined ? forceCompleted : !completedWeeks[weekNum];
+        if (pendingWeeks[weekNum]) return;
+        const prevComplete = !!completedWeeks[weekNum];
+        const isNowComplete = forceCompleted !== undefined ? forceCompleted : !prevComplete;
+
+        setPendingWeeks(prev => ({ ...prev, [weekNum]: true }));
         setCompletedWeeks(prev => ({ ...prev, [weekNum]: isNowComplete }));
         const roleKey = roadmap.target_role ? roadmap.target_role.toLowerCase().replace(/\s+/g, "_") : "default";
-        if (roadmap.id) {
-            try {
+
+        try {
+            if (roadmap.id) {
                 await toggleRoadmapWeek(roadmap.id, weekNum, isNowComplete);
-            } catch (err) {
-                console.error("Syncing progress to DB failed", err);
-                toast.error("Failed to sync progress with database");
             }
+            let completedArr = readCompletedFromStorage(roleKey);
+            if (isNowComplete) {
+                if (!completedArr.includes(weekNum)) completedArr.push(weekNum);
+            } else {
+                completedArr = completedArr.filter(w => w !== weekNum);
+            }
+            try {
+                localStorage.setItem(`roadmap_completed_${roleKey}`, JSON.stringify(completedArr));
+            } catch {
+                // ignore storage errors
+            }
+            onWeekToggled?.(roadmap.id, weekNum, isNowComplete);
+            window.dispatchEvent(new Event("roadmapProgressUpdate"));
+        } catch (err) {
+            console.error("Syncing progress to DB failed", err);
+            setCompletedWeeks(prev => ({ ...prev, [weekNum]: prevComplete }));
+            toast.error("Failed to sync progress with database");
+        } finally {
+            setPendingWeeks(prev => ({ ...prev, [weekNum]: false }));
         }
-        const rawCompleted = localStorage.getItem(`roadmap_completed_${roleKey}`);
-        let completedArr: number[] = rawCompleted ? JSON.parse(rawCompleted) : [];
-        if (isNowComplete) {
-            if (!completedArr.includes(weekNum)) completedArr.push(weekNum);
-        } else {
-            completedArr = completedArr.filter(w => w !== weekNum);
-        }
-        localStorage.setItem(`roadmap_completed_${roleKey}`, JSON.stringify(completedArr));
-        window.dispatchEvent(new Event("roadmapProgressUpdate"));
     };
 
-    if (!roadmap || !roadmap.weeks) return null;
+    if (!roadmap || !Array.isArray(roadmap.weeks)) return null;
+
+    const roadmapScopeKey = roadmap.id || roadmap.target_role || "draft";
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: "16px" }} className="animate-fade-up">
             {roadmap.weeks.map((week, i) => {
                 const isCompleted = !!completedWeeks[week.week];
+                const isPending = !!pendingWeeks[week.week];
+                const youtubeUrl = safeExternalUrl(week.youtube_resources?.[0]);
+                const articleUrl = safeExternalUrl(week.article_resources?.[0]) || safeExternalUrl(week.official_docs?.[0]);
+                const practiceUrl = safeExternalUrl(week.practice_resources?.[0]) || getPracticeSearchUrl(week.topic, week.skill_gap_addressed);
+
                 return (
                     <div
-                        key={i}
+                        key={week.week ?? i}
                         className="card"
                         style={{
                             padding: "20px 24px",
-                            background: isCompleted ? "var(--bg-card)" : "var(--bg-card)",
+                            background: "var(--bg-card)",
                             border: isCompleted ? "1px solid rgba(16,185,129,0.2)" : "1px solid var(--border-default)",
                             position: "relative",
                             overflow: "hidden",
@@ -130,12 +171,21 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
                         {/* Accent Bar */}
                         <div style={{ position: "absolute", top: 0, left: 0, width: "3px", height: "100%", background: isCompleted ? "linear-gradient(to bottom, var(--accent-emerald), #34d399)" : "linear-gradient(to bottom, var(--accent-purple), var(--accent-cyan))", transition: "all 0.3s ease" }} />
 
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "12px" }}>
-                            <div style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
-                                <button onClick={() => toggleComplete(week.week)} className="btn btn-ghost btn-icon" style={{ marginTop: "4px", color: isCompleted ? "var(--accent-emerald)" : "var(--fg-muted)" }} title={isCompleted ? "Mark as incomplete" : "Mark as complete"}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "12px", marginBottom: "12px" }}>
+                            <div style={{ display: "flex", gap: "12px", alignItems: "flex-start", minWidth: 0, flex: "1 1 240px" }}>
+                                <button
+                                    type="button"
+                                    disabled={isPending}
+                                    aria-pressed={isCompleted}
+                                    aria-label={`Mark Week ${week.week} as ${isCompleted ? "incomplete" : "complete"}`}
+                                    onClick={() => toggleComplete(week.week)}
+                                    className="btn btn-ghost btn-icon"
+                                    style={{ marginTop: "4px", flexShrink: 0, color: isCompleted ? "var(--accent-emerald)" : "var(--fg-muted)" }}
+                                    title={isCompleted ? "Mark as incomplete" : "Mark as complete"}
+                                >
                                     {isCompleted ? <CheckCircle2 size={20} /> : <Circle size={20} />}
                                 </button>
-                                <div>
+                                <div style={{ minWidth: 0 }}>
                                     <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "2px", flexWrap: "wrap" }}>
                                         <span className="font-display" style={{ fontSize: "0.7rem", fontWeight: 800, color: isCompleted ? "var(--accent-emerald)" : "var(--accent-purple)", letterSpacing: "0.1em", textTransform: "uppercase" }}>
                                             Week {week.week}
@@ -152,7 +202,7 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
                                     </h3>
                                 </div>
                             </div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                                 {isCompleted && (
                                     <div style={{ display: "flex", alignItems: "center", gap: "4px", padding: "4px 8px", background: "rgba(16,185,129,0.1)", border: "1px solid rgba(16,185,129,0.2)", borderRadius: "100px", color: "var(--accent-emerald)", fontSize: "0.7rem", fontWeight: 700 }}>
                                         <Check size={10} strokeWidth={3} /> Completed
@@ -166,30 +216,30 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
                         </div>
 
                         {week.why_it_matters && (
-                            <div style={{ color: "var(--fg-secondary)", fontSize: "0.85rem", lineHeight: 1.5, margin: "10px 0 14px 32px", background: "rgba(56,189,248,0.02)", padding: "10px 14px", borderRadius: "10px", borderLeft: "3px solid var(--accent-cyan)", display: "flex", gap: "10px", alignItems: "flex-start" }}>
+                            <div className="ml-0 sm:ml-8" style={{ color: "var(--fg-secondary)", fontSize: "0.85rem", lineHeight: 1.5, marginTop: "10px", marginBottom: "14px", background: "rgba(56,189,248,0.02)", padding: "10px 14px", borderRadius: "10px", borderLeft: "3px solid var(--accent-cyan)", display: "flex", gap: "10px", alignItems: "flex-start" }}>
                                 <Lightbulb size={16} style={{ color: "var(--accent-amber)", flexShrink: 0, marginTop: "2px" }} />
                                 <div><strong>Why it matters:</strong> {safeString(week.why_it_matters)}</div>
                             </div>
                         )}
 
                         {week.prerequisites && week.prerequisites.length > 0 && (
-                            <div style={{ margin: "0 0 14px 32px", padding: "12px 16px", background: "linear-gradient(135deg, rgba(251,191,36,0.04) 0%, rgba(245,158,11,0.02) 100%)", border: "1px solid rgba(251,191,36,0.12)", borderRadius: "12px" }}>
+                            <div className="ml-0 sm:ml-8" style={{ marginBottom: "14px", padding: "12px 16px", background: "linear-gradient(135deg, rgba(251,191,36,0.04) 0%, rgba(245,158,11,0.02) 100%)", border: "1px solid rgba(251,191,36,0.12)", borderRadius: "12px" }}>
                                 <div style={{ fontSize: "0.7rem", fontWeight: 800, color: "var(--accent-amber)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "10px", display: "flex", alignItems: "center", gap: "6px" }}>
                                     <BookmarkCheck size={12} />
                                     <span>Prerequisites — Know Before You Start</span>
                                 </div>
                                 <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                                    {week.prerequisites.map((prereq: string, idx: number) => (
+                                    {week.prerequisites.map((prereq: unknown, idx: number) => (
                                         <span key={idx} style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 10px", background: "rgba(251,191,36,0.07)", border: "1px solid rgba(251,191,36,0.15)", borderRadius: "100px", fontSize: "0.75rem", color: "var(--fg-secondary)", fontWeight: 500 }}>
                                             <span style={{ width: "16px", height: "16px", borderRadius: "50%", background: "rgba(251,191,36,0.15)", color: "var(--accent-amber)", fontSize: "0.6rem", fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{idx + 1}</span>
-                                            {prereq}
+                                            {safeString(prereq)}
                                         </span>
                                     ))}
                                 </div>
                             </div>
                         )}
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4" style={{ margin: "0 0 16px 32px" }}>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 ml-0 sm:ml-8 mb-4">
                             <div style={{ padding: "14px 16px", background: "var(--bg-surface)", borderRadius: "var(--radius-lg)", border: "1px solid var(--border-subtle)" }}>
                                 <div style={{ fontSize: "0.7rem", fontWeight: 800, color: "var(--fg-muted)", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.05em", display: "flex", alignItems: "center", gap: "6px" }}>
                                     <Terminal size={12} style={{ color: "var(--accent-purple)" }} />
@@ -214,23 +264,23 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
 
                         {/* Capstone Architecture Milestones */}
                         {week.project_milestones && week.project_milestones.length > 0 && (
-                            <div style={{ margin: "0 0 16px 32px", padding: "14px 16px", background: "var(--bg-surface)", borderRadius: "var(--radius-lg)", border: "1px solid var(--border-subtle)" }}>
+                            <div className="ml-0 sm:ml-8 mb-4" style={{ padding: "14px 16px", background: "var(--bg-surface)", borderRadius: "var(--radius-lg)", border: "1px solid var(--border-subtle)" }}>
                                 <div style={{ fontSize: "0.7rem", fontWeight: 800, color: "var(--brand-light)", textTransform: "uppercase", marginBottom: "10px", letterSpacing: "0.05em", display: "flex", alignItems: "center", gap: "6px" }}>
                                     <Terminal size={13} />
                                     <span>Capstone Architecture Milestones</span>
                                 </div>
-                                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
+                                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: "10px" }}>
                                     {week.project_milestones.map((m, mIdx) => (
                                         <div key={mIdx} style={{ padding: "10px 12px", background: "rgba(15,23,42,0.6)", borderRadius: "8px", border: "1px solid var(--border-subtle)" }}>
-                                            <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
+                                            <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px", flexWrap: "wrap" }}>
                                                 <span style={{ fontSize: "10px", fontWeight: 700, padding: "1px 6px", borderRadius: "4px", background: "rgba(59,130,246,0.15)", color: "var(--brand-light)" }}>
                                                     Step {m.milestone || mIdx + 1}
                                                 </span>
-                                                <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--fg-primary)" }}>{m.task}</span>
+                                                <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--fg-primary)" }}>{safeString(m.task)}</span>
                                             </div>
                                             {m.deliverable && (
                                                 <p style={{ fontSize: "11px", color: "var(--fg-muted)", marginTop: "2px" }}>
-                                                    📦 Deliverable: <strong style={{ color: "var(--fg-secondary)" }}>{m.deliverable}</strong>
+                                                    📦 Deliverable: <strong style={{ color: "var(--fg-secondary)" }}>{safeString(m.deliverable)}</strong>
                                                 </p>
                                             )}
                                         </div>
@@ -241,21 +291,23 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
 
                         {/* Weekly Technical Interview Drills */}
                         {week.interview_prep_questions && week.interview_prep_questions.length > 0 && (
-                            <div style={{ margin: "0 0 16px 32px", padding: "14px 16px", background: "rgba(30,58,138,0.12)", borderRadius: "var(--radius-lg)", border: "1px solid rgba(59,130,246,0.2)" }}>
+                            <div className="ml-0 sm:ml-8 mb-4" style={{ padding: "14px 16px", background: "rgba(30,58,138,0.12)", borderRadius: "var(--radius-lg)", border: "1px solid rgba(59,130,246,0.2)" }}>
                                 <div style={{ fontSize: "0.7rem", fontWeight: 800, color: "var(--brand-light)", textTransform: "uppercase", marginBottom: "10px", letterSpacing: "0.05em", display: "flex", alignItems: "center", gap: "6px" }}>
                                     <HelpCircle size={13} />
                                     <span>Weekly Technical Interview Drills</span>
                                 </div>
                                 <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                                     {week.interview_prep_questions.map((q, qIdx) => {
-                                        const hintKey = `${week.week}-${qIdx}`;
+                                        const hintKey = `${roadmapScopeKey}-${week.week}-${qIdx}`;
                                         const isOpen = !!openHints[hintKey];
                                         return (
                                             <div key={qIdx} style={{ padding: "10px 12px", background: "var(--bg-surface)", borderRadius: "8px", border: "1px solid var(--border-subtle)" }}>
-                                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                                                    <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--fg-primary)" }}>{q.question}</span>
+                                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                                                    <span style={{ fontSize: "12.5px", fontWeight: 600, color: "var(--fg-primary)" }}>{safeString(q.question)}</span>
                                                     {q.answer_hint && (
                                                         <button
+                                                            type="button"
+                                                            aria-expanded={isOpen}
                                                             onClick={() => toggleHint(hintKey)}
                                                             className="btn btn-ghost"
                                                             style={{ padding: "2px 8px", fontSize: "11px", height: "auto", color: "var(--brand-light)", display: "flex", alignItems: "center", gap: "4px" }}
@@ -267,7 +319,7 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
                                                 </div>
                                                 {isOpen && q.answer_hint && (
                                                     <div style={{ marginTop: "8px", padding: "8px 10px", background: "rgba(59,130,246,0.06)", borderRadius: "6px", border: "1px solid rgba(59,130,246,0.15)", fontSize: "11.5px", color: "var(--fg-secondary)", lineHeight: 1.5 }}>
-                                                        💡 <strong>Staff Hint:</strong> {q.answer_hint}
+                                                        💡 <strong>Staff Hint:</strong> {safeString(q.answer_hint)}
                                                     </div>
                                                 )}
                                             </div>
@@ -277,27 +329,31 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
                             </div>
                         )}
 
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", margin: "0 0 0 32px" }}>
-                            {week.youtube_resources && week.youtube_resources.length > 0 && (
-                                <a href={week.youtube_resources[0]} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--accent-rose)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(239,68,68,0.08)", borderRadius: "100px", border: "1px solid rgba(239,68,68,0.15)" }}>
+                        <div className="ml-0 sm:ml-8" style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                            {youtubeUrl && (
+                                <a href={youtubeUrl} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--accent-rose)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(239,68,68,0.08)", borderRadius: "100px", border: "1px solid rgba(239,68,68,0.15)" }}>
                                     <YoutubeIcon style={{ fontSize: "12px" }} />
                                     <span>YouTube Tutorial</span>
                                 </a>
                             )}
-                            {week.github_resources?.slice(0, 1).map((url, j) => (
-                                <a key={`gh-${j}`} href={url} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--fg-secondary)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "var(--bg-surface)", borderRadius: "100px", border: "1px solid var(--border-subtle)" }}>
-                                    <GithubIcon style={{ fontSize: "12px" }} />
-                                    <span>GitHub Repos</span>
-                                </a>
-                            ))}
-                            {(week.article_resources?.[0] || week.official_docs?.[0]) && (
-                                <a href={week.article_resources?.[0] || week.official_docs?.[0]} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--accent-emerald)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(16,185,129,0.08)", borderRadius: "100px", border: "1px solid rgba(16,185,129,0.15)" }}>
+                            {week.github_resources?.slice(0, 1).map((url, j) => {
+                                const validGhUrl = safeExternalUrl(url);
+                                if (!validGhUrl) return null;
+                                return (
+                                    <a key={`gh-${j}`} href={validGhUrl} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--fg-secondary)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "var(--bg-surface)", borderRadius: "100px", border: "1px solid var(--border-subtle)" }}>
+                                        <GithubIcon style={{ fontSize: "12px" }} />
+                                        <span>GitHub Repos</span>
+                                    </a>
+                                );
+                            })}
+                            {articleUrl && (
+                                <a href={articleUrl} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--accent-emerald)", textDecoration: "none", fontWeight: 700, fontSize: "0.75rem", padding: "6px 12px", background: "rgba(16,185,129,0.08)", borderRadius: "100px", border: "1px solid rgba(16,185,129,0.15)" }}>
                                     <BookOpen size={12} />
                                     <span>Articles &amp; Docs</span>
                                 </a>
                             )}
                             <a
-                                href={week.practice_resources?.[0] || getPracticeSearchUrl(week.topic, week.skill_gap_addressed)}
+                                href={practiceUrl}
                                 target="_blank"
                                 rel="noreferrer"
                                 title="Top 10 interview MCQ quiz & practice assessment"
@@ -309,20 +365,23 @@ const RoadmapPanel: React.FC<Props> = ({ roadmap }) => {
                         </div>
 
                         {week.explore_more_questions && week.explore_more_questions.length > 0 && (
-                            <div style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid var(--border-subtle)", marginLeft: "32px" }}>
+                            <div className="ml-0 sm:ml-8" style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid var(--border-subtle)" }}>
                                 <div style={{ fontSize: "0.7rem", fontWeight: 800, color: "var(--fg-muted)", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.05em", display: "flex", alignItems: "center", gap: "6px" }}>
                                     <Search size={10} style={{ color: "var(--accent-cyan)" }} />
                                     <span>Private Search Assist — Explore More</span>
                                 </div>
-                                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
-                                    {week.explore_more_questions.map((question, qIdx) => (
-                                        <a key={`q-${qIdx}`} href={`https://duckduckgo.com/?q=${encodeURIComponent(question)}`} target="_blank" rel="noreferrer" style={{ display: "block", padding: "10px 12px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "10px", color: "var(--fg-secondary)", fontSize: "0.75rem", fontWeight: 500, textDecoration: "none", transition: "all 0.2s ease-in-out" }}>
-                                            <div style={{ display: "flex", alignItems: "flex-start", gap: "6px" }}>
-                                                <HelpCircle size={12} style={{ color: "var(--accent-cyan)", flexShrink: 0, marginTop: "2px" }} />
-                                                <span>{question}</span>
-                                            </div>
-                                        </a>
-                                    ))}
+                                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: "10px" }}>
+                                    {week.explore_more_questions.map((question, qIdx) => {
+                                        const qText = safeString(question);
+                                        return (
+                                            <a key={`q-${qIdx}`} href={`https://duckduckgo.com/?q=${encodeURIComponent(qText)}`} target="_blank" rel="noreferrer" style={{ display: "block", padding: "10px 12px", background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "10px", color: "var(--fg-secondary)", fontSize: "0.75rem", fontWeight: 500, textDecoration: "none", transition: "all 0.2s ease-in-out" }}>
+                                                <div style={{ display: "flex", alignItems: "flex-start", gap: "6px" }}>
+                                                    <HelpCircle size={12} style={{ color: "var(--accent-cyan)", flexShrink: 0, marginTop: "2px" }} />
+                                                    <span>{qText}</span>
+                                                </div>
+                                            </a>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         )}

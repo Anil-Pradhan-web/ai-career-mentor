@@ -1,6 +1,4 @@
-"use client";
-
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useState, useEffect, useRef } from "react";
 import { useDropzone } from "react-dropzone";
 import { Upload, FileText, CheckCircle, X, AlertCircle, Loader2, Sparkles } from "lucide-react";
 import { analyzeResume, getMarketConfig } from "@/services/api";
@@ -13,6 +11,15 @@ interface Props {
 
 type Status = "idle" | "uploading" | "analyzing" | "done" | "error";
 
+const FALLBACK_ROLES = [
+    "Software Engineer",
+    "Frontend Developer",
+    "Backend Developer",
+    "Full Stack Developer",
+    "Machine Learning Engineer",
+    "DevOps Engineer",
+];
+
 export default function UploadResumeCard({ onAnalysisComplete, provider }: Props) {
     const [file, setFile] = useState<File | null>(null);
     const [status, setStatus] = useState<Status>("idle");
@@ -20,19 +27,35 @@ export default function UploadResumeCard({ onAnalysisComplete, provider }: Props
     const [progress, setProgress] = useState(0);
     const [roles, setRoles] = useState<string[]>([]);
     const [selectedRole, setSelectedRole] = useState<string>("");
+    const progressIntervalRef = useRef<number | null>(null);
+
+    const clearProgressTimer = useCallback(() => {
+        if (progressIntervalRef.current !== null) {
+            window.clearInterval(progressIntervalRef.current);
+            progressIntervalRef.current = null;
+        }
+    }, []);
 
     useEffect(() => {
+        let cancelled = false;
         getMarketConfig()
             .then((data) => {
-                if (data?.roles && data.roles.length > 0) {
-                    setRoles(data.roles);
-                    setSelectedRole(data.roles[0]);
-                }
+                if (cancelled) return;
+                const loadedRoles = data?.roles && data.roles.length > 0 ? data.roles : FALLBACK_ROLES;
+                setRoles(loadedRoles);
+                setSelectedRole((prev) => prev || loadedRoles[0]);
             })
             .catch((err) => {
+                if (cancelled) return;
                 console.error("Failed to load roles from API:", err);
+                setRoles(FALLBACK_ROLES);
+                setSelectedRole((prev) => prev || FALLBACK_ROLES[0]);
             });
-    }, []);
+        return () => {
+            cancelled = true;
+            clearProgressTimer();
+        };
+    }, [clearProgressTimer]);
 
     const onDrop = useCallback((accepted: File[]) => {
         if (accepted.length === 0) return;
@@ -42,14 +65,32 @@ export default function UploadResumeCard({ onAnalysisComplete, provider }: Props
         setProgress(0);
     }, []);
 
+    const onDropRejected = useCallback((rejections: { errors: readonly { code: string; message: string }[] }[]) => {
+        const firstErr = rejections[0]?.errors?.[0];
+        let message = "File could not be uploaded. Please use a single PDF under 5MB.";
+        if (firstErr?.code === "file-too-large") {
+            message = "File exceeds the 5MB size limit. Please upload a smaller PDF.";
+        } else if (firstErr?.code === "file-invalid-type") {
+            message = "Only PDF (.pdf) files are supported.";
+        } else if (firstErr?.code === "too-many-files") {
+            message = "Please upload only one PDF resume at a time.";
+        } else if (firstErr?.message) {
+            message = firstErr.message;
+        }
+        setStatus("error");
+        setError(message);
+    }, []);
+
     const { getRootProps, getInputProps, isDragActive } = useDropzone({
         onDrop,
+        onDropRejected,
         accept: { "application/pdf": [".pdf"] },
         maxFiles: 1,
         maxSize: 5 * 1024 * 1024,
     });
 
     const removeFile = () => {
+        clearProgressTimer();
         setFile(null);
         setStatus("idle");
         setError(null);
@@ -58,18 +99,19 @@ export default function UploadResumeCard({ onAnalysisComplete, provider }: Props
 
     const handleAnalyze = async () => {
         if (!file) return;
+        clearProgressTimer();
         setError(null);
         setStatus("analyzing");
         setProgress(20);
 
-        try {
-            const progressInterval = setInterval(() => {
-                setProgress((p) => (p < 88 ? p + 4 : p));
-            }, 800);
+        progressIntervalRef.current = window.setInterval(() => {
+            setProgress((p) => (p < 88 ? p + 4 : p));
+        }, 800);
 
+        try {
             const result = await analyzeResume(file, selectedRole, provider);
 
-            clearInterval(progressInterval);
+            clearProgressTimer();
             setProgress(100);
             setStatus("done");
 
@@ -78,14 +120,16 @@ export default function UploadResumeCard({ onAnalysisComplete, provider }: Props
             }
 
             onAnalysisComplete?.(result.analysis, result.filename);
-        } catch (err: unknown) {
+        } catch (err: any) {
             setStatus("error");
             setProgress(0);
+            const detail = err?.response?.data?.detail;
             const msg =
-                err instanceof Error
-                    ? err.message
-                    : "Failed to analyze resume. Please try again.";
+                (typeof detail === "string" && detail) ||
+                (err instanceof Error ? err.message : "Failed to analyze resume. Please try again.");
             setError(msg.includes("422") ? "Could not extract text — make sure PDF is not scanned." : msg);
+        } finally {
+            clearProgressTimer();
         }
     };
 
@@ -105,9 +149,9 @@ export default function UploadResumeCard({ onAnalysisComplete, provider }: Props
 
             {/* Target Role Selector */}
             <div className="flex flex-col" style={{ gap: "6px" }}>
-                <label className="text-label">Target Job Role</label>
+                <label htmlFor="resume-target-role" className="text-label">Target Job Role</label>
                 <select
-                    aria-label="Target Role Selector"
+                    id="resume-target-role"
                     value={selectedRole}
                     onChange={(e) => setSelectedRole(e.target.value)}
                     disabled={isLoading}
@@ -176,20 +220,24 @@ export default function UploadResumeCard({ onAnalysisComplete, provider }: Props
                             {(file.size / 1024).toFixed(1)} KB
                         </p>
                     </div>
-                    {status === "done" ? (
-                        <CheckCircle size={18} style={{ color: "var(--accent-emerald)" }} />
-                    ) : (
-                        !isLoading && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                        {status === "done" && (
+                            <CheckCircle size={18} style={{ color: "var(--accent-emerald)" }} aria-label="Analysis complete" />
+                        )}
+                        {!isLoading && (
                             <button
+                                type="button"
                                 onClick={removeFile}
                                 id="resume-remove-btn"
+                                aria-label="Remove or change resume file"
+                                title="Change resume file"
                                 className="btn btn-ghost btn-icon"
                                 style={{ color: "var(--fg-muted)" }}
                             >
                                 <X size={16} />
                             </button>
-                        )
-                    )}
+                        )}
+                    </div>
                 </div>
             )}
 
@@ -232,15 +280,16 @@ export default function UploadResumeCard({ onAnalysisComplete, provider }: Props
             )}
 
             {/* Analyze Button */}
-            {file && status !== "done" && !isLoading && (
+            {file && !isLoading && (
                 <button
+                    type="button"
                     id="resume-analyze-btn"
                     className="btn-glow"
                     onClick={handleAnalyze}
                     style={{ padding: "14px", width: "100%", fontWeight: 600 }}
                 >
                     <span className="flex items-center justify-center gap-2">
-                        <Sparkles size={16} /> Analyze My Resume
+                        <Sparkles size={16} /> {status === "done" ? "Re-analyze Resume" : "Analyze My Resume"}
                     </span>
                 </button>
             )}
@@ -258,7 +307,7 @@ export default function UploadResumeCard({ onAnalysisComplete, provider }: Props
 
             {/* Error Banner */}
             {status === "error" && error && (
-                <div className="badge-rose" style={{
+                <div role="alert" className="badge-rose" style={{
                     padding: "10px 14px", borderRadius: "var(--radius-md)", width: "100%",
                     justifyContent: "flex-start", fontSize: "0.8125rem"
                 }}>

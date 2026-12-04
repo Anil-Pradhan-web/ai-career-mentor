@@ -205,26 +205,7 @@ def deduplicate_resources(resources: list[dict], threshold: float = 0.75) -> lis
 
 # ── 5. Multi-Source Concurrent Search Engine ─────────────────────────────────
 def fetch_raw_search_results(topic: str) -> list[dict]:
-    """Concurrently fetches raw resources using Serper Google API or DDG/Dev.to with tight timeouts."""
-    # Fast path: Serper API (returns in ~250ms)
-    if settings.SERPER_API_KEY:
-        try:
-            resp = requests.post(
-                "https://google.serper.dev/search",
-                headers={"X-API-KEY": settings.SERPER_API_KEY, "Content-Type": "application/json"},
-                json={"q": f"{topic} tutorial documentation", "num": 5},
-                timeout=1.8,
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                results = []
-                for item in data.get("organic", []):
-                    results.append({"title": item.get("title", ""), "href": item.get("link", "")})
-                if results:
-                    return results
-        except Exception as e:
-            logger.debug(f"Serper search skipped/failed: {e}")
-
+    """Concurrently fetches raw resources using DuckDuckGo and Dev.to with tight timeouts."""
     raw_results = []
     
     def search_ddg():

@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import { Check, ArrowRight } from "lucide-react";
-import { toast } from "react-hot-toast";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 
@@ -19,19 +18,19 @@ function getDefaultCurrency(): CurrencyCode {
 }
 
 const STARTER_FEATURES = [
-  "ATS Resume Diagnostic & XYZ Rewrites (1 scan every 5 days)",
+  "ATS Resume Diagnostic & Role Benchmarks (1 scan every 5 days)",
   "Personalized 8-Week Career Roadmap (1 roadmap every 5 days)",
-  "AI Mock Interview with Voice Audio & Code IDE (1 session every 7 days)",
+  "AI Mock Interview with Voice Audio & Code IDE (1 session every 5 days)",
   "Live Market & Salary Trends via Web Search (1 search / day)",
   "LinkedIn Headlines, Bio & Outreach DMs (1 strategy / day)",
   "No credit card required",
 ];
 
 const PRO_FEATURES = [
-  "Removes 5-day & 7-day cooldown locks across Resume, Roadmap & Mock Interview",
-  "Up to 5 AI Mock Interviews / day (Full 6-Round Loops & Topic Focus Drills)",
+  "Removes 5-day cooldown locks across Resume, Roadmap & Mock Interview",
+  "Up to 5 AI Mock Interviews / day (Full 6-Round Adaptive Loops)",
   "Up to 5 Resume ATS Scans & 5 Career Roadmaps / day",
-  "Up to 10 Live Market & Salary Searches / day (Tavily + Serper)",
+  "Up to 10 Live Market & Salary Searches / day (Tavily)",
   "Up to 10 LinkedIn Profile & Outreach Strategies / day",
   "Full Q-by-Q Gold-Standard Answers & multi-provider failover",
 ];
@@ -43,23 +42,6 @@ export default function Pricing() {
 
   const handleStarterAction = () => {
     navigate(isAuthenticated ? "/dashboard" : "/register");
-  };
-
-  const handleProAction = () => {
-    toast(
-      "Pro plan checkout is rolling out soon. Start with the Free tier today—daily Pro unlocks will connect directly to your account.",
-      {
-        icon: "⚡",
-        duration: 4500,
-        style: {
-          background: "#0F172A",
-          color: "#F8FAFC",
-          border: "1px solid rgba(59, 130, 246, 0.3)",
-          borderRadius: "12px",
-          fontSize: "13px",
-        },
-      }
-    );
   };
 
   const starterPrice = currency === "INR" ? "₹0" : "$0";
@@ -133,7 +115,7 @@ export default function Pricing() {
                 </span>
                 <span className="text-slate-400 text-xs">/ forever</span>
               </div>
-              <p className="text-[11px] text-slate-500 mb-3">
+              <p className="text-[11px] text-slate-400 mb-3">
                 No credit card required
               </p>
 
@@ -169,7 +151,7 @@ export default function Pricing() {
                   Pro
                 </span>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-500/10 text-blue-300 border border-blue-500/20">
-                  Preview
+                  Coming Soon
                 </span>
               </div>
 
@@ -184,7 +166,7 @@ export default function Pricing() {
               </p>
 
               <p className="text-xs text-slate-400 leading-relaxed mb-6">
-                For active job switchers who want daily interview loops and higher research quotas without 5–7 day waits.
+                Planned tier for active job switchers who want daily interview loops and higher research quotas without 5-day waits.
               </p>
 
               <div className="space-y-2.5 pt-5 border-t border-slate-800/80 mb-6 text-xs text-slate-300">
@@ -199,11 +181,10 @@ export default function Pricing() {
 
             <button
               type="button"
-              onClick={handleProAction}
-              className="w-full py-2.5 px-4 rounded-xl font-semibold text-xs text-white bg-blue-600 hover:bg-blue-500 transition-colors flex items-center justify-center gap-1.5 shadow-md shadow-blue-600/20"
+              disabled
+              className="w-full py-2.5 px-4 rounded-xl font-semibold text-xs text-slate-300 bg-slate-800/70 border border-slate-700/80 flex items-center justify-center gap-1.5 opacity-75 cursor-not-allowed"
             >
-              <span>Join Pro Preview</span>
-              <ArrowRight size={13} />
+              <span>Pro Checkout Coming Soon</span>
             </button>
           </div>
         </div>

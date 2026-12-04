@@ -14,7 +14,14 @@ from app.core.interview.constants import (
     get_role_category,
 )
 from app.core.interview.evaluator import _rule_based_evaluation
-from app.core.interview.feedback import build_structured_feedback_prompt, combine_final_score, verdict_from_score
+from app.core.interview.feedback import (
+    build_structured_feedback_prompt,
+    combine_final_score,
+    parse_feedback_report,
+    reconcile_scorecard_with_evidence,
+    render_feedback_markdown,
+    verdict_from_score,
+)
 from app.core.interview.guardrails import strip_markdown
 from app.core.interview.llm import _extra_body_for_model, _is_rate_limit_error, _is_retryable_model_error
 from app.core.interview.memory import reset_profile, update_candidate_profile
@@ -146,10 +153,13 @@ class TestPromptCalibration:
 
 class TestEvaluationMemoryAndScoring:
     def test_answer_evaluation_reconciles_score_verdict_and_error_helpers(self):
-        # Prevents raw 0-100 weak scores (e.g., 5 -> 5*20 = 100) from corrupting weak verdicts
+        # Prevents raw 0-100 weak scores (e.g., 5 -> 5*20 = 100 -> 49) from inflating non-answers
         weak_ev = AnswerEvaluation.from_raw({"score": 5, "verdict": "weak", "next_action": "hint"})
         assert weak_ev.verdict == "weak"
-        assert weak_ev.score <= 49.0
+        assert weak_ev.score == 5.0
+
+        frac_ev = AnswerEvaluation.from_raw({"score": "2/10", "verdict": "weak", "next_action": "hint"})
+        assert frac_ev.score == 20.0
 
         strong_ev = AnswerEvaluation.from_raw({"score": 40, "verdict": "strong", "next_action": "followup", "follow_up_prompt": "How does sharding behave?"})
         assert strong_ev.verdict == "strong"
@@ -172,9 +182,9 @@ class TestEvaluationMemoryAndScoring:
         assert _is_rate_limit_error(ValueError("Failed to generate JSON")) is False
         assert _is_retryable_model_error(ValueError("Error code: 400 - json_validate_failed: max completion tokens reached")) is True
     def test_rule_based_evaluation_penalizes_stub_skip_and_blank(self):
-        for bad in ("", "   ", "def solution(): pass", "# Write your solution code here\ndef solution():\n    pass", "i dont know skip"):
-            ev = _rule_based_evaluation("Implement an LRU cache", bad)
-            assert ev.score <= 25.0
+        for bad in ("", "   ", "Anil", "My name is Rahul", "def solution(): pass", "# Write your solution code here\ndef solution():\n    pass", "i dont know skip"):
+            ev = _rule_based_evaluation("Introduce yourself, background, and favorite technical skills.", bad)
+            assert ev.score <= 15.0
             assert ev.hint_needed is True
             assert ev.next_action == "hint"
 
@@ -190,12 +200,54 @@ class TestEvaluationMemoryAndScoring:
 
     def test_combine_final_score_caps_incomplete_and_zero_answers(self):
         assert combine_final_score(report_score=90.0, phase_scores=[], answered_count=0, total_questions=6) == 0.0
+        assert combine_final_score(report_score=None, phase_scores=[], answered_count=1, total_questions=6) == 0.0
+        low_single = combine_final_score(report_score=5.0, phase_scores=[5.0], answered_count=1, total_questions=6)
+        assert low_single == 5.0
         capped = combine_final_score(report_score=95.0, phase_scores=[90.0, 90.0], answered_count=2, total_questions=6)
-        assert capped <= round(25.0 + 75.0 * (2 / 6), 1)
+        assert capped <= round(100.0 * (2 / 6), 1)
         blended = combine_final_score(report_score=80.0, phase_scores=[60.0, 60.0], answered_count=6, total_questions=6)
         assert blended == 70.0
         assert verdict_from_score(40.0, is_incomplete=True) == "Incomplete"
         assert verdict_from_score(40.0, is_incomplete=False) == "No Hire"
+
+    def test_reconcile_scorecard_marks_unreached_categories_not_assessed(self):
+        parsed = parse_feedback_report({
+            "overall_score": 5.0,
+            "hiring_verdict": "No Hire",
+            "executive_summary": "Candidate gave only a name on Q1 before ending early.",
+            "category_scores": {
+                "technical_depth": 40.0,
+                "problem_solving": 45.0,
+                "communication": 50.0,
+                "culture_fit": 45.0,
+            },
+            "strengths": ["Completed intro round"],
+            "improvements": ["Provide full introduction"],
+            "advice": ["Prepare a 60-second intro"],
+            "question_reviews": [
+                {"question_number": 1, "question": "Introduce yourself", "score": 49.0, "candidate_takeaway": "Name only."},
+                {"question_number": 2, "question": "Core CS", "score": 40.0, "candidate_takeaway": "Not asked."},
+            ],
+        })
+        assert parsed is not None
+        reconciled = reconcile_scorecard_with_evidence(
+            parsed,
+            answered_phases=[1],
+            phase_evaluations=[{"phase": 1, "phase_title": "Phase 1: Warm Introduction", "score": 5.0, "strong_areas": []}],
+            final_score=5.0,
+            total_questions=6,
+        )
+        assert reconciled.hiring_verdict == "Incomplete"
+        assert reconciled.category_scores["technical_depth"] is None
+        assert reconciled.category_scores["problem_solving"] is None
+        assert reconciled.category_scores["culture_fit"] is None
+        assert reconciled.category_scores["communication"] <= 10.0
+        assert reconciled.strengths == []
+        assert len(reconciled.question_reviews) == 1
+        assert reconciled.question_reviews[0].score == 5.0
+        md = render_feedback_markdown(reconciled)
+        assert "Not Assessed" in md
+        assert "Clear communication and structured answers" not in md
 
     def test_retry_evaluation_blends_phase_score_and_updates_memory(self):
         session_data = {}
@@ -292,7 +344,7 @@ class _FakeOpenAIClient:
 
 
 class TestInterviewWebSocketIntegration:
-    def _setup_ws_env(self, monkeypatch, tts_calls=None, tts_delay=0.0, eval_response_fn=None):
+    def _setup_ws_env(self, monkeypatch, tts_calls=None, tts_delay=0.0, eval_response_fn=None, feedback_response_fn=None):
         import asyncio
         import json as _json
         from app.core import rate_limit
@@ -319,7 +371,9 @@ class TestInterviewWebSocketIntegration:
 
         def json_response_fn(kwargs):
             sys_msg = kwargs["messages"][0]["content"]
-            if "Senior Hiring Committee" in sys_msg:
+            if "Hiring Committee" in sys_msg:
+                if feedback_response_fn is not None:
+                    return _json.dumps(feedback_response_fn(kwargs))
                 return _json.dumps({
                     "overall_score": 82.0,
                     "hiring_verdict": "Hire",
@@ -557,6 +611,103 @@ class TestInterviewWebSocketIntegration:
         assert final_details["company_name"] == "Google"
         assert final_details["role_level"] == "fresher"
         assert final_details["scorecard"] is not None
+
+    def test_ws_minimal_q1_conclude_early_marks_unassessed_and_skips_quota(self, monkeypatch):
+        import uuid
+        from fastapi.testclient import TestClient
+        from app.core import rate_limit
+        from app.main import app
+
+        def minimal_eval(_kwargs):
+            return {
+                "score": 5,
+                "verdict": "weak",
+                "off_topic": False,
+                "hint_needed": True,
+                "next_action": "hint",
+                "weak_areas": ["name-only response"],
+                "strong_areas": [],
+                "follow_up_prompt": "Could you share your education, background, and technical skills?",
+            }
+
+        def minimal_feedback(_kwargs):
+            return {
+                "overall_score": 5.0,
+                "hiring_verdict": "No Hire",
+                "executive_summary": "Candidate gave only a name on Q1 before ending early.",
+                "category_scores": {
+                    "technical_depth": 40.0,
+                    "problem_solving": 45.0,
+                    "communication": 50.0,
+                    "culture_fit": 45.0,
+                },
+                "strengths": ["Completed session"],
+                "improvements": ["Provide full self-introduction"],
+                "advice": ["Prepare an introduction covering background and skills"],
+                "question_reviews": [
+                    {
+                        "question_number": 1,
+                        "question": "Introduce yourself, background, and favorite technical skills.",
+                        "score": 49.0,
+                        "candidate_takeaway": "Answered with only a name.",
+                        "gold_standard_answer": "Share education, projects, and 2-3 core skills.",
+                    }
+                ],
+            }
+
+        self._setup_ws_env(monkeypatch, eval_response_fn=minimal_eval, feedback_response_fn=minimal_feedback)
+        monkeypatch.setattr("app.core.config.settings.DEBUG", False)
+        monkeypatch.setitem(rate_limit.DAILY_LIMITS, "interview", 1)
+        monkeypatch.setitem(rate_limit.GAP_BLOCK_DAYS, "interview", 5)
+
+        client = TestClient(app)
+        access_token, _ = self._register_user(client)
+        headers = {"Authorization": f"Bearer {access_token}"}
+        sid = str(uuid.uuid4())
+
+        with client.websocket_connect(
+            f"/interview/ws/{sid}?company=Google&role=Software%20Engineer&tts_enabled=false",
+            subprotocols=["access_token", access_token],
+        ) as ws:
+            _ = ws.receive_json()  # connected
+            while True:
+                msg = ws.receive_json()
+                if msg.get("role") == "interviewer" and msg.get("type") == "question":
+                    assert msg["question_number"] == 1
+                    break
+
+            # Candidate types only their name on Q1
+            ws.send_text("Anil")
+            while True:
+                msg = ws.receive_json()
+                if msg.get("role") == "interviewer" and msg.get("type") == "question":
+                    assert msg["question_number"] == 1
+                    assert msg.get("is_follow_up") is True
+                    break
+
+            # Conclude immediately after Q1 minimal turn
+            ws.send_json({"action": "conclude_early"})
+            feedback_frame = None
+            while True:
+                msg = ws.receive_json()
+                if msg.get("type") == "feedback":
+                    feedback_frame = msg
+                if msg.get("role") == "system" and msg.get("content") == "Interview Completed.":
+                    break
+
+        assert feedback_frame is not None
+        sc = feedback_frame["scorecard"]
+        assert sc["overall_score"] <= 15.0
+        assert sc["hiring_verdict"] == "Incomplete"
+        assert sc["category_scores"]["technical_depth"] is None
+        assert sc["category_scores"]["problem_solving"] is None
+        assert sc["category_scores"]["culture_fit"] is None
+        assert sc["category_scores"]["communication"] <= 10.0
+
+        # 1-turn minimal exit must not trigger the 5-day interview quota lockout
+        stats_after = client.get("/user/stats", headers=headers).json()
+        assert stats_after["usageToday"]["interview"] == 0
+        assert "interview" not in stats_after["gapBlocks"]
 
     def test_ws_strong_followup_problem_card_and_coding_clarification(self, monkeypatch):
         import uuid

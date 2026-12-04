@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Map, Loader2, Sparkles, History, BookmarkCheck, CheckCircle2 } from "lucide-react";
+import { Map, Loader2, Sparkles, History, AlertCircle } from "lucide-react";
 import { toast } from "react-hot-toast";
 import {
   generateRoadmap,
@@ -77,8 +77,10 @@ function parseSkillGapInput(raw: string): string[] {
 export default function RoadmapPage() {
   const [config, setConfig] = useState<any>(null);
   const [selectedRole, setSelectedRole] = useState("Software Engineer");
+  const [resumeRole, setResumeRole] = useState<string | null>(null);
   const [customGaps, setCustomGaps] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [roadmap, setRoadmap] = useState<RoadmapResponse | null>(null);
   const [historyList, setHistoryList] = useState<any[]>([]);
   const [showHistory, setShowHistory] = useState(false);
@@ -90,30 +92,38 @@ export default function RoadmapPage() {
     Promise.allSettled([getMarketConfig(), getUserStats()]).then(([cfgRes, statsRes]) => {
       if (cancelled) return;
       const ra = statsRes.status === "fulfilled" ? statsRes.value?.lastResumeAnalysis : null;
-      const resumeRole = ra?.target_role;
-      const resumeGaps = ra?.skill_gaps || [];
+      const foundResumeRole = ra?.target_role || ra?.analysis?.target_role;
+      const resumeGaps = ra?.skill_gaps || ra?.analysis?.skill_gaps || [];
 
       if (cfgRes.status === "fulfilled") {
         setConfig(cfgRes.value);
-        if (!resumeRole && cfgRes.value.roles?.length) {
+        if (!foundResumeRole && cfgRes.value.roles?.length) {
           setSelectedRole(cfgRes.value.roles[0]);
         }
       }
-      if (resumeRole) setSelectedRole(resumeRole);
-      if (resumeGaps.length > 0) setCustomGaps(resumeGaps.join(", "));
+      if (foundResumeRole) {
+        setResumeRole(foundResumeRole);
+        setSelectedRole(foundResumeRole);
+      }
+      if (Array.isArray(resumeGaps) && resumeGaps.length > 0) {
+        setCustomGaps(resumeGaps.join(", "));
+      }
     });
 
     getRoadmapHistory()
       .then((data) => {
         if (cancelled) return;
-        if (data.history?.length > 0) {
+        if (data?.history?.length > 0) {
           setHistoryList(data.history);
           const latest = data.history[0];
           setRoadmap({ id: latest.id, target_role: latest.target_role, weeks: latest.weeks });
           setStatus("done");
         }
       })
-      .catch(console.error);
+      .catch((err) => {
+        if (cancelled) return;
+        console.error("Failed to fetch roadmap history:", err);
+      });
 
     return () => {
       cancelled = true;
@@ -122,6 +132,7 @@ export default function RoadmapPage() {
 
   const handleGenerate = async () => {
     setStatus("loading");
+    setErrorMessage(null);
     let gaps = parseSkillGapInput(customGaps);
 
     if (gaps.length === 0) {
@@ -136,11 +147,19 @@ export default function RoadmapPage() {
       const result = await generateRoadmap(selectedRole, gaps, undefined, expLevel);
       setRoadmap(result);
       setStatus("done");
+      window.dispatchEvent(new Event("rateLimitUpdated"));
       toast.success("8-Week Syllabus Generated!");
-      getRoadmapHistory().then((data) => setHistoryList(data.history || []));
+      getRoadmapHistory()
+        .then((data) => setHistoryList(data?.history || []))
+        .catch(() => {});
     } catch (err: any) {
       setStatus("error");
-      toast.error(err.message || "Failed to generate roadmap");
+      const detail = err?.response?.data?.detail;
+      const msg = (typeof detail === "string" && detail) || err?.message || "Failed to generate roadmap";
+      setErrorMessage(msg);
+      if (err?.response?.status !== 429) {
+        toast.error(msg);
+      }
     }
   };
 
@@ -148,11 +167,38 @@ export default function RoadmapPage() {
     try {
       await deleteRoadmap(id);
       setHistoryList((prev) => prev.filter((h) => h.id !== id));
+      if (roadmap?.id === id) {
+        setRoadmap(null);
+        setStatus("idle");
+      }
       toast.success("Roadmap removed");
     } catch {
       toast.error("Delete failed");
     }
   };
+
+  const handleWeekToggled = (roadmapId: string | undefined, weekNum: number, completed: boolean) => {
+    if (!roadmapId) return;
+    setRoadmap((prev) => {
+      if (!prev || prev.id !== roadmapId) return prev;
+      return {
+        ...prev,
+        weeks: prev.weeks.map((w) => (w.week === weekNum ? { ...w, completed } : w)),
+      };
+    });
+    setHistoryList((prev) =>
+      prev.map((item) =>
+        item.id === roadmapId && Array.isArray(item.weeks)
+          ? {
+              ...item,
+              weeks: item.weeks.map((w: any) => (w.week === weekNum ? { ...w, completed } : w)),
+            }
+          : item
+      )
+    );
+  };
+
+  const availableRoles: string[] = config?.roles || Object.keys(ROLE_DEFAULT_SKILLS);
 
   return (
     <div className="max-w-6xl mx-auto space-y-8 animate-fade-in">
@@ -173,6 +219,7 @@ export default function RoadmapPage() {
 
         {historyList.length > 0 && (
           <button
+            type="button"
             onClick={() => setShowHistory(true)}
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 border border-white/[0.08] hover:border-white/[0.15] text-slate-300 text-xs font-medium transition-colors self-start"
           >
@@ -186,15 +233,21 @@ export default function RoadmapPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {/* Target Role Selector */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
+            <label htmlFor="roadmap-role-select" className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
               Target Engineering Role
             </label>
             <select
+              id="roadmap-role-select"
               value={selectedRole}
               onChange={(e) => setSelectedRole(e.target.value)}
               className="w-full bg-slate-900 border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-purple-500"
             >
-              {(config?.roles || Object.keys(ROLE_DEFAULT_SKILLS)).map((role: string) => (
+              {selectedRole && !availableRoles.includes(selectedRole) && (
+                <option value={selectedRole}>
+                  {selectedRole}{resumeRole === selectedRole ? " (From Resume)" : ""}
+                </option>
+              )}
+              {availableRoles.map((role: string) => (
                 <option key={role} value={role}>
                   {role}
                 </option>
@@ -204,12 +257,13 @@ export default function RoadmapPage() {
 
           {/* Level */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
+            <span id="roadmap-level-label" className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
               Target Level
-            </label>
-            <div className="grid grid-cols-2 gap-2">
+            </span>
+            <div role="group" aria-labelledby="roadmap-level-label" className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                aria-pressed={expLevel === "beginner_to_intermediate"}
                 onClick={() => setExpLevel("beginner_to_intermediate")}
                 className={`py-2 px-3 rounded-xl text-xs font-medium border transition-colors ${
                   expLevel === "beginner_to_intermediate"
@@ -221,6 +275,7 @@ export default function RoadmapPage() {
               </button>
               <button
                 type="button"
+                aria-pressed={expLevel === "intermediate_to_advanced"}
                 onClick={() => setExpLevel("intermediate_to_advanced")}
                 className={`py-2 px-3 rounded-xl text-xs font-medium border transition-colors ${
                   expLevel === "intermediate_to_advanced"
@@ -236,10 +291,11 @@ export default function RoadmapPage() {
 
         {/* Skill gaps */}
         <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
+          <label htmlFor="roadmap-skill-gaps" className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
             Focus Skill Gaps (Comma-separated)
           </label>
           <input
+            id="roadmap-skill-gaps"
             type="text"
             value={customGaps}
             onChange={(e) => setCustomGaps(e.target.value)}
@@ -249,6 +305,7 @@ export default function RoadmapPage() {
         </div>
 
         <button
+          type="button"
           onClick={handleGenerate}
           disabled={status === "loading"}
           className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold text-xs transition-all shadow-lg shadow-purple-600/25 flex items-center justify-center gap-2 disabled:opacity-50"
@@ -265,12 +322,18 @@ export default function RoadmapPage() {
             </>
           )}
         </button>
+        {status === "error" && errorMessage && (
+          <div role="alert" className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs">
+            <AlertCircle size={15} className="shrink-0 text-rose-400" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
       </div>
 
       {/* Roadmap Panel View */}
       {roadmap && (
         <div className="pt-2">
-          <RoadmapPanel roadmap={roadmap} />
+          <RoadmapPanel roadmap={roadmap} onWeekToggled={handleWeekToggled} />
         </div>
       )}
 

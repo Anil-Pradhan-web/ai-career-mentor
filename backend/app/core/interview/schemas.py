@@ -55,38 +55,50 @@ def _coerce_string_list(value: Any) -> list[str]:
     return []
 
 
-def _coerce_score(value: Any) -> float:
-    """Coerce score/rating to a 0-100 float from any common format."""
+def _coerce_optional_score(value: Any, *, strict_100: bool = True) -> float | None:
+    """Coerce a score/rating to 0-100 float, returning None if absent or unparseable."""
+    if value is None or isinstance(value, bool):
+        return None
     if isinstance(value, (int, float)):
         val = float(value)
-        if 10 < val <= 100:
+        if 0 <= val <= 100:
+            if not strict_100 and 0 < val <= 5:
+                return round(val * 20, 1)
+            if not strict_100 and 5 < val <= 10:
+                return round(val * 10, 1)
             return round(val, 1)
-        if 0 <= val <= 5:   # e.g. 4.5 out of 5
-            return round(val * 20, 1)
-        if 0 <= val <= 10:  # e.g. 8.5 out of 10
-            return round(val * 10, 1)
-        return 75.0
+        if val < 0:
+            return 0.0
+        return None
     if isinstance(value, str):
         text = value.strip()
+        if not text or text.lower() in ("null", "none", "n/a", "na", "not assessed"):
+            return None
         m = re.search(r"(\d+(?:\.\d+)?)\s*/\s*(\d+)", text)
         if m:
             num, denom = float(m.group(1)), float(m.group(2))
             if denom > 0:
-                return round((num / denom) * 100, 1)
+                return round(max(0.0, min(100.0, (num / denom) * 100)), 1)
         m = re.search(r"(\d+(?:\.\d+)?)\s*%", text)
         if m:
             v = float(m.group(1))
-            return round(v, 1) if v <= 100 else 75.0
-        m = re.search(r"(\d+(?:\.\d+)?)", text)
+            return round(v, 1) if 0 <= v <= 100 else None
+        m = re.search(r"(-?\d+(?:\.\d+)?)", text)
         if m:
-            return _coerce_score(float(m.group(1)))
-    return 75.0
+            return _coerce_optional_score(float(m.group(1)), strict_100=strict_100)
+    return None
+
+
+def _coerce_score(value: Any, *, strict_100: bool = True, default: float = 0.0) -> float:
+    """Coerce score/rating to a 0-100 float from any common format."""
+    parsed = _coerce_optional_score(value, strict_100=strict_100)
+    return default if parsed is None else parsed
 
 
 def _reconcile_score_and_verdict(score: float, verdict: str, has_explicit_score: bool) -> float:
     """Guarantee numeric score matches qualitative verdict bounds (prevents e.g. score=100 + verdict=weak)."""
     if not has_explicit_score:
-        return {"weak": 42.0, "acceptable": 65.0, "strong": 84.0}.get(verdict, 65.0)
+        return {"weak": 20.0, "acceptable": 65.0, "strong": 84.0}.get(verdict, 50.0)
     if verdict == "weak":
         return min(score, 49.0)
     if verdict == "acceptable":
@@ -112,7 +124,7 @@ def _coerce_verdict(value: Any) -> str:
         if tokens & _VERDICT_ALIASES["acceptable"]:
             return "acceptable"
         # fallback by numeric score
-        score = _coerce_score(text)
+        score = _coerce_score(text, strict_100=True, default=50.0)
         if score >= 75:
             return "strong"
         if score >= 50:
@@ -206,20 +218,24 @@ class AnswerEvaluation(BaseModel):
     def from_raw(cls, raw: Any) -> "AnswerEvaluation":
         """Coerce a raw LLM JSON dict into a valid evaluation (tolerant)."""
         if isinstance(raw, str):
+            text = raw.strip()
+            fence = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
+            if fence:
+                text = fence.group(1).strip()
+            start, end = text.find("{"), text.rfind("}")
+            if start != -1 and end > start:
+                text = text[start : end + 1]
             try:
-                raw = json.loads(raw)
+                raw = json.loads(text)
             except Exception:
                 return cls._error_default()
         if not isinstance(raw, dict):
             return cls._error_default()
 
         raw_score_val = _first_of(raw, "score", "rating", "marks", "grade", default=None)
-        has_explicit_score = raw_score_val is not None
-        try:
-            score = _coerce_score(raw_score_val) if has_explicit_score else 75.0
-        except Exception:
-            score = 75.0
-            has_explicit_score = False
+        parsed_score = _coerce_optional_score(raw_score_val, strict_100=True)
+        has_explicit_score = parsed_score is not None
+        score = parsed_score if parsed_score is not None else 0.0
 
         raw_verdict = _first_of(raw, "verdict", "assessment", "result", "grade_level", default="")
         if raw_verdict != "":
@@ -258,7 +274,7 @@ class AnswerEvaluation(BaseModel):
     def _error_default(cls) -> "AnswerEvaluation":
         """Last-resort evaluation when the model output is unusable."""
         return cls(
-            score=75.0,
+            score=50.0,
             verdict="acceptable",
             off_topic=False,
             hint_needed=False,

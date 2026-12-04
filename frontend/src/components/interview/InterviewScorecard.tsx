@@ -1,5 +1,3 @@
-"use client";
-
 import React, { useState } from "react";
 import {
     CheckCircle2,
@@ -9,6 +7,7 @@ import {
     ChevronUp,
     ShieldCheck,
     History,
+    Lightbulb,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 
@@ -25,10 +24,10 @@ interface ScorecardData {
     hiring_verdict?: string;
     executive_summary?: string;
     category_scores?: {
-        technical_depth?: number;
-        problem_solving?: number;
-        communication?: number;
-        culture_fit?: number;
+        technical_depth?: number | null;
+        problem_solving?: number | null;
+        communication?: number | null;
+        culture_fit?: number | null;
     };
     strengths?: string[];
     improvements?: string[];
@@ -62,11 +61,11 @@ export default function InterviewScorecard({
     };
 
     const finalScore =
-        score !== null
+        score !== null && score !== undefined
             ? Math.round(score)
-            : scorecardData?.overall_score
+            : scorecardData?.overall_score !== null && scorecardData?.overall_score !== undefined
                 ? Math.round(scorecardData.overall_score)
-                : 75;
+                : 0;
 
     let verdict = scorecardData?.hiring_verdict;
     if (!verdict) {
@@ -78,27 +77,31 @@ export default function InterviewScorecard({
     }
 
     const getVerdictClasses = (v: string) => {
-        if (v === "Strong Hire") return "bg-emerald-500/12 border-emerald-500/30 text-emerald-300";
-        if (v === "Hire") return "bg-cyan-500/12 border-cyan-500/30 text-cyan-300";
-        if (v === "Leaning Hire") return "bg-amber-500/12 border-amber-500/30 text-amber-300";
-        if (v === "Leaning No Hire") return "bg-orange-500/12 border-orange-500/30 text-orange-300";
-        return "bg-rose-500/12 border-rose-500/30 text-rose-300";
+        if (v === "Strong Hire") return "bg-emerald-500/15 border-emerald-500/30 text-emerald-300";
+        if (v === "Hire") return "bg-cyan-500/15 border-cyan-500/30 text-cyan-300";
+        if (v === "Leaning Hire") return "bg-amber-500/15 border-amber-500/30 text-amber-300";
+        if (v === "Leaning No Hire") return "bg-orange-500/15 border-orange-500/30 text-orange-300";
+        return "bg-rose-500/15 border-rose-500/30 text-rose-300";
     };
 
+    const toCategoryScore = (val?: number | null): number | null =>
+        typeof val === "number" && Number.isFinite(val) ? Math.round(val) : null;
+
     const categories = [
-        { label: "Technical", score: Math.round(scorecardData?.category_scores?.technical_depth ?? finalScore), bar: "bg-blue-500" },
-        { label: "Problem Solving", score: Math.round(scorecardData?.category_scores?.problem_solving ?? finalScore), bar: "bg-indigo-500" },
-        { label: "Communication", score: Math.round(scorecardData?.category_scores?.communication ?? Math.min(100, finalScore + 5)), bar: "bg-cyan-500" },
-        { label: "Company Fit", score: Math.round(scorecardData?.category_scores?.culture_fit ?? finalScore), bar: "bg-emerald-500" },
+        { label: "Technical", score: toCategoryScore(scorecardData?.category_scores?.technical_depth), bar: "bg-blue-500" },
+        { label: "Problem Solving", score: toCategoryScore(scorecardData?.category_scores?.problem_solving), bar: "bg-indigo-500" },
+        { label: "Communication", score: toCategoryScore(scorecardData?.category_scores?.communication), bar: "bg-cyan-500" },
+        { label: "Company Fit", score: toCategoryScore(scorecardData?.category_scores?.culture_fit), bar: "bg-emerald-500" },
     ];
 
     const isLowOrIncomplete = verdict === "Incomplete" || finalScore < 50;
+    const hasExplicitStrengths = Boolean(scorecardData?.strengths?.length);
 
     const strengths = (
-        scorecardData?.strengths?.length
-            ? scorecardData.strengths
+        hasExplicitStrengths
+            ? scorecardData!.strengths!
             : isLowOrIncomplete
-                ? ["Completed session with limited answered rounds."]
+                ? ["No clear strengths demonstrated in the submitted responses."]
                 : ["Clear foundational reasoning and structured explanation."]
     ).slice(0, 3);
 
@@ -175,10 +178,24 @@ export default function InterviewScorecard({
                     >
                         <div className="flex items-center justify-between gap-2">
                             <span className="text-xs text-slate-400 font-medium">{cat.label}</span>
-                            <span className="text-sm font-bold text-slate-100 tabular-nums">{cat.score}%</span>
+                            {cat.score !== null ? (
+                                <span className="text-sm font-bold text-slate-100 tabular-nums">{cat.score}%</span>
+                            ) : (
+                                <span className="text-[11px] font-medium text-slate-500">Not Assessed</span>
+                            )}
                         </div>
-                        <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                            <div className={`h-full rounded-full ${cat.bar}`} style={{ width: `${cat.score}%` }} />
+                        <div
+                            role="progressbar"
+                            aria-label={`${cat.label} score`}
+                            aria-valuenow={cat.score ?? 0}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
+                        >
+                            <div
+                                className={`h-full rounded-full ${cat.score !== null ? cat.bar : "bg-slate-700"}`}
+                                style={{ width: `${cat.score ?? 0}%` }}
+                            />
                         </div>
                     </div>
                 ))}
@@ -191,10 +208,10 @@ export default function InterviewScorecard({
                         <CheckCircle2 size={14} />
                         <span>Strengths</span>
                     </div>
-                    <ul className="space-y-1.5 text-xs text-slate-300 leading-relaxed">
+                    <ul className={`space-y-1.5 text-xs leading-relaxed ${hasExplicitStrengths ? "text-slate-300" : "text-slate-400"}`}>
                         {strengths.map((item, idx) => (
                             <li key={idx} className="flex items-start gap-2">
-                                <span className="text-emerald-400 mt-0.5">•</span>
+                                <span className={`${hasExplicitStrengths ? "text-emerald-400" : "text-slate-500"} mt-0.5`}>•</span>
                                 <span>{item}</span>
                             </li>
                         ))}
@@ -217,6 +234,24 @@ export default function InterviewScorecard({
                 </div>
             </div>
 
+            {/* Actionable Next-Step Advice */}
+            {Array.isArray(scorecardData?.advice) && scorecardData.advice.length > 0 && (
+                <div className="rounded-xl border border-blue-500/20 bg-blue-500/[0.03] p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-blue-300">
+                        <Lightbulb size={14} />
+                        <span>Targeted Next-Step Advice</span>
+                    </div>
+                    <ul className="space-y-1.5 text-xs text-slate-300 leading-relaxed">
+                        {scorecardData.advice.map((item, idx) => (
+                            <li key={idx} className="flex items-start gap-2">
+                                <span className="text-blue-400 mt-0.5">•</span>
+                                <span>{item}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+
             {/* Compact Question Review (Collapsed by Default) */}
             {reviews.length > 0 ? (
                 <div className="rounded-xl border border-white/[0.07] bg-[#0F172A]/80 divide-y divide-white/[0.06] overflow-hidden">
@@ -229,6 +264,7 @@ export default function InterviewScorecard({
                             <div key={qr.question_number}>
                                 <button
                                     type="button"
+                                    aria-expanded={isOpen}
                                     onClick={() => toggleQuestion(qr.question_number)}
                                     className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
                                 >
@@ -258,11 +294,13 @@ export default function InterviewScorecard({
                                             <p>{qr.candidate_takeaway}</p>
                                         )}
                                         {qr.gold_standard_answer && (
-                                            <div className="p-3 rounded-lg bg-[#0F172A] border border-white/[0.06] text-slate-200 whitespace-pre-wrap">
+                                            <div className="p-3 rounded-lg bg-[#0F172A] border border-white/[0.06] text-slate-200">
                                                 <div className="text-[11px] font-semibold text-blue-300 mb-1">
                                                     Suggested Approach
                                                 </div>
-                                                {qr.gold_standard_answer}
+                                                <div className="markdown-content text-xs text-slate-200 leading-relaxed">
+                                                    <ReactMarkdown>{qr.gold_standard_answer}</ReactMarkdown>
+                                                </div>
                                             </div>
                                         )}
                                     </div>

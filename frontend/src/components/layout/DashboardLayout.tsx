@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useLocation, useNavigate, Outlet } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -11,14 +11,18 @@ import {
   Flame,
   Menu,
   X,
-  Sparkles,
   ChevronRight,
-  ShieldCheck,
-  User as UserIcon,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { getUserStats } from "@/services/user";
 import { formatDisplayName } from "@/utils/formatName";
+
+export interface DashboardOutletContext {
+  stats: any;
+  statsLoading: boolean;
+  statsError: boolean;
+  refreshStats: () => Promise<void>;
+}
 
 const NAV_ITEMS = [
   { href: "/dashboard", icon: LayoutDashboard, label: "Overview" },
@@ -34,19 +38,43 @@ export default function DashboardLayout() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [streak, setStreak] = useState<number>(1);
-  const [activeLimits, setActiveLimits] = useState<any>(null);
+  const [stats, setStats] = useState<any>(null);
+  const [statsLoading, setStatsLoading] = useState<boolean>(true);
+  const [statsError, setStatsError] = useState<boolean>(false);
+  const hasFetchedOnceRef = useRef(false);
+
+  const refreshStats = useCallback(async () => {
+    try {
+      const data = await getUserStats();
+      setStats(data);
+      setStatsError(false);
+    } catch {
+      setStatsError(true);
+    } finally {
+      setStatsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    getUserStats()
-      .then((data) => {
-        if (data?.streak !== undefined) setStreak(data.streak);
-        if (data?.dailyLimits) setActiveLimits(data.dailyLimits);
-      })
-      .catch((err) => {
-        // Quiet fallback
-      });
-  }, [location.pathname]);
+    const onStatsEvent = () => {
+      refreshStats();
+    };
+    window.addEventListener("rateLimitUpdated", onStatsEvent);
+    window.addEventListener("roadmapProgressUpdate", onStatsEvent);
+    return () => {
+      window.removeEventListener("rateLimitUpdated", onStatsEvent);
+      window.removeEventListener("roadmapProgressUpdate", onStatsEvent);
+    };
+  }, [refreshStats]);
+
+  useEffect(() => {
+    if (!hasFetchedOnceRef.current || location.pathname === "/dashboard") {
+      hasFetchedOnceRef.current = true;
+      refreshStats();
+    }
+  }, [location.pathname, refreshStats]);
+
+  const streak = typeof stats?.streak === "number" ? stats.streak : 0;
 
   const displayName = user?.name && user.name !== "Administrator"
     ? user.name
@@ -55,6 +83,7 @@ export default function DashboardLayout() {
       : "User";
 
   const isInterviewRoute = location.pathname.startsWith("/dashboard/interview");
+  const activeNavItem = NAV_ITEMS.find((item) => item.href === location.pathname);
   const initials = displayName.slice(0, 2).toUpperCase();
 
   return (
@@ -76,14 +105,18 @@ export default function DashboardLayout() {
         {/* Brand */}
         <div className="h-16 flex items-center justify-between px-6 border-b border-white/[0.06]">
           <Link to="/dashboard" className="flex items-center gap-2.5 no-underline">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-white shadow-md shadow-blue-500/20">
-              <Sparkles className="w-4 h-4 text-white" />
-            </div>
+            <img
+              src="/icon.svg"
+              alt="CareerMentor.ai"
+              className="w-8 h-8 rounded-lg shadow-md shadow-blue-500/20 shrink-0"
+            />
             <span className="font-display font-semibold text-sm text-slate-100 tracking-tight">
               CareerMentor<span className="text-blue-500">.ai</span>
             </span>
           </Link>
           <button
+            type="button"
+            aria-label="Close navigation menu"
             onClick={() => setMobileOpen(false)}
             className="lg:hidden text-slate-400 hover:text-white p-1"
           >
@@ -149,14 +182,16 @@ export default function DashboardLayout() {
                   {displayName}
                 </div>
                 <div className="text-[10px] text-slate-400 truncate">
-                  {user?.email || "Pro Plan"}
+                  {user?.email || "Active Member"}
                 </div>
               </div>
             </div>
 
             <button
+              type="button"
               onClick={logout}
               title="Logout"
+              aria-label="Logout"
               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
             >
               <LogOut size={15} />
@@ -168,9 +203,12 @@ export default function DashboardLayout() {
       {/* ── Main Content Area ── */}
       <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
         {/* Top Navbar */}
-        <header className="h-16 border-b border-white/[0.06] bg-[#090D16]/80 backdrop-blur-md sticky top-0 z-30 px-6 flex items-center justify-between">
+        <header className="h-16 border-b border-white/[0.06] bg-[#090D16]/80 backdrop-blur-md sticky top-0 z-30 px-4 sm:px-6 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button
+              type="button"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileOpen}
               onClick={() => setMobileOpen(true)}
               className="lg:hidden text-slate-300 hover:text-white p-1 rounded-lg hover:bg-slate-800"
             >
@@ -179,8 +217,8 @@ export default function DashboardLayout() {
             <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
               <span>Command Center</span>
               <ChevronRight size={13} className="text-slate-600" />
-              <span className="text-slate-200 font-semibold capitalize">
-                {location.pathname.replace("/dashboard", "").replace("/", "") || "Overview"}
+              <span className="text-slate-200 font-semibold">
+                {activeNavItem?.label || "Overview"}
               </span>
             </div>
           </div>
@@ -194,8 +232,8 @@ export default function DashboardLayout() {
         </header>
 
         {/* Page Body */}
-        <main className={`flex-1 w-full mx-auto ${isInterviewRoute ? "p-3 sm:p-4 md:p-5 max-w-[1600px]" : "p-6 md:p-8 max-w-7xl"}`}>
-          <Outlet />
+        <main className={`flex-1 w-full mx-auto ${isInterviewRoute ? "p-3 sm:p-4 md:p-5 max-w-[1600px]" : "p-4 sm:p-6 md:p-8 max-w-7xl"}`}>
+          <Outlet context={{ stats, statsLoading, statsError, refreshStats } satisfies DashboardOutletContext} />
         </main>
       </div>
     </div>

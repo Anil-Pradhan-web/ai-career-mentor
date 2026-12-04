@@ -45,7 +45,12 @@ Output ONLY a single compact JSON object with these exact keys:
   "follow_up_prompt": "<1 concise question>"
 }
 Rules:
-- Keep score strictly aligned with verdict on a 0-100 scale: 0-49 weak (reject-level), 50-74 acceptable (needs improvement), 75-89 strong, 90-100 strong (exceptional).
+- Keep score strictly aligned with verdict on a raw 0-100 integer scale (NEVER output 1-5 or 1-10 ratings):
+  * 0-15 weak: non-answer, name-only on a multi-part question, empty, "idk"/"skip", or off-topic under ~8 words with zero substance.
+  * 16-49 weak: shallow, confused, or missing core explanation.
+  * 50-74 acceptable: basic understanding with noticeable gaps.
+  * 75-89 strong: solid fresher explanation.
+  * 90-100 strong: exceptional clarity and depth.
 - next_action: "hint" when verdict is "weak" or off_topic=true; "followup" when verdict is "strong" and a drill-down on their claim or edge case adds signal; else "advance".
 - follow_up_prompt: if verdict is "weak" or off_topic, write 1 supportive nudge/hint probing the missing core idea; if verdict is "strong", write 1 sharp follow-up question probing a specific claim, edge case, or trade-off they just mentioned; if "acceptable", return "".
 - Never invent concepts the candidate did not mention.
@@ -77,7 +82,7 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
     text = (answer or "").strip()
     if not text:
         return AnswerEvaluation(
-            score=20.0,
+            score=0.0,
             verdict="weak",
             off_topic=True,
             hint_needed=True,
@@ -97,7 +102,7 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
     evasion_phrases = ("i don't know", "i dont know", "no idea", "not sure", "skip this", "pass")
     if not non_stub_lines or (len(text.split()) <= 8 and any(p in lower for p in evasion_phrases)):
         return AnswerEvaluation(
-            score=22.0,
+            score=5.0,
             verdict="weak",
             off_topic=False,
             hint_needed=True,
@@ -110,9 +115,18 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
     q_words = max(1, len(str(question).split()))
     ratio = words / q_words
 
+    if words < 5:
+        return AnswerEvaluation(
+            score=8.0,
+            verdict="weak",
+            hint_needed=True,
+            next_action="hint",
+            weak_areas=["minimal / non-substantive response"],
+            follow_up_prompt="Could you expand beyond a few words with your background, skills, or reasoning?",
+        )
     if words < 12:
         return AnswerEvaluation(
-            score=32.0,
+            score=18.0,
             verdict="weak",
             hint_needed=True,
             next_action="hint",
@@ -121,7 +135,7 @@ def _rule_based_evaluation(question: str, answer: str) -> AnswerEvaluation:
         )
     if words < 25 or ratio < 0.5:
         return AnswerEvaluation(
-            score=55.0,
+            score=35.0,
             verdict="weak",
             hint_needed=True,
             next_action="hint",

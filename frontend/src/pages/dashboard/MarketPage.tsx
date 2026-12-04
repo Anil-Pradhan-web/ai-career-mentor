@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { TrendingUp, Loader2, MapPin, Sparkles, History, Search, Building2 } from "lucide-react";
+import { TrendingUp, Loader2, History, Search, AlertCircle } from "lucide-react";
 import { toast } from "react-hot-toast";
 import {
   getMarketConfig,
@@ -61,30 +61,68 @@ export default function MarketPage() {
   const [seniority, setSeniority] = useState("Mid");
   const [trends, setTrends] = useState<MarketTrends | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [config, setConfig] = useState<any>(null);
+  const [resumeRole, setResumeRole] = useState<string | null>(null);
   const [history, setHistory] = useState<MarketHistoryItem[]>([]);
   const [showHistory, setShowHistory] = useState(false);
 
+  const applySavedSeniority = (item: MarketHistoryItem) => {
+    const savedSeniority = String((item.analysis as any)?.seniority || "").toLowerCase();
+    if (savedSeniority === "junior" || savedSeniority === "intern") setSeniority("Junior");
+    else if (savedSeniority === "senior") setSeniority("Senior");
+    else if (savedSeniority === "mid" || savedSeniority === "middle") setSeniority("Mid");
+  };
+
   useEffect(() => {
-    getMarketConfig().then((data) => {
-      setConfig(data);
-      if (data?.roles?.length) setRole(data.roles[0]);
-      if (data?.locations?.length) setLocation(data.locations[0]);
-    });
+    let cancelled = false;
 
-    getUserStats().then((stats) => {
-      if (stats?.lastResumeAnalysis?.target_role) {
-        setRole(stats.lastResumeAnalysis.target_role);
+    Promise.allSettled([getMarketConfig(), getUserStats(), getMarketHistory(8)]).then(
+      ([cfgRes, statsRes, histRes]) => {
+        if (cancelled) return;
+
+        const foundResumeRole =
+          statsRes.status === "fulfilled"
+            ? statsRes.value?.lastResumeAnalysis?.target_role || statsRes.value?.lastResumeAnalysis?.analysis?.target_role
+            : null;
+        if (foundResumeRole) setResumeRole(foundResumeRole);
+
+        const cfg = cfgRes.status === "fulfilled" ? cfgRes.value : null;
+        if (cfg) setConfig(cfg);
+
+        const histData = histRes.status === "fulfilled" && Array.isArray(histRes.value) ? histRes.value : [];
+        setHistory(histData);
+
+        if (histData.length > 0) {
+          const latest = histData[0];
+          setRole(latest.target_role);
+          setLocation(latest.location);
+          applySavedSeniority(latest);
+          setTrends(normaliseTrends(latest.analysis, latest.target_role, latest.location));
+          setStatus("done");
+          return;
+        }
+
+        if (foundResumeRole) {
+          setRole(foundResumeRole);
+        } else if (cfg?.roles?.length) {
+          setRole(cfg.roles[0]);
+        }
+        if (cfg?.locations?.length) {
+          setLocation(cfg.locations[0]);
+        }
       }
-    }).catch(console.error);
+    );
 
-    refreshHistory();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const refreshHistory = async () => {
     try {
       const data = await getMarketHistory(8);
-      setHistory(data);
+      if (Array.isArray(data)) setHistory(data);
     } catch {
       // quiet fallback
     }
@@ -92,26 +130,31 @@ export default function MarketPage() {
 
   const handleSearch = async () => {
     setStatus("loading");
+    setErrorMessage(null);
     try {
       const data = await getMarketTrends(role, location, undefined, seniority);
       setTrends(normaliseTrends(data, role, location));
       setStatus("done");
       toast.success("Market intelligence fetched!");
+      window.dispatchEvent(new Event("rateLimitUpdated"));
       refreshHistory();
     } catch (err: any) {
-      toast.error(err.message || "Failed to fetch market data");
+      const detail = err?.response?.data?.detail;
+      const msg = (typeof detail === "string" && detail) || err?.message || "Failed to fetch market data";
+      setErrorMessage(msg);
       setStatus("error");
+      if (err?.response?.status !== 429) {
+        toast.error(msg);
+      }
     }
   };
 
   const openHistoryItem = (item: MarketHistoryItem) => {
     setRole(item.target_role);
     setLocation(item.location);
-    const savedSeniority = String((item.analysis as any)?.seniority || "").toLowerCase();
-    if (savedSeniority === "junior" || savedSeniority === "intern") setSeniority("Junior");
-    else if (savedSeniority === "senior") setSeniority("Senior");
-    else if (savedSeniority === "mid" || savedSeniority === "middle") setSeniority("Mid");
+    applySavedSeniority(item);
     setTrends(normaliseTrends(item.analysis, item.target_role, item.location));
+    setErrorMessage(null);
     setStatus("done");
     setShowHistory(false);
   };
@@ -125,6 +168,23 @@ export default function MarketPage() {
       toast.error("Delete failed");
     }
   };
+
+  const availableRoles: string[] = config?.roles || [
+    "Software Engineer",
+    "Frontend Developer",
+    "Backend Developer",
+    "Full Stack Developer",
+    "Machine Learning Engineer",
+    "DevOps Engineer",
+  ];
+  const availableLocations: string[] = config?.locations || [
+    "Bangalore, INDIA",
+    "Hyderabad, INDIA",
+    "San Francisco, US",
+    "New York, US",
+    "London, UK",
+    "Remote Global",
+  ];
 
   return (
     <div className="max-w-6xl mx-auto space-y-8 animate-fade-in">
@@ -145,6 +205,7 @@ export default function MarketPage() {
 
         {history.length > 0 && (
           <button
+            type="button"
             onClick={() => setShowHistory(true)}
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 border border-white/[0.08] hover:border-white/[0.15] text-slate-300 text-xs font-medium transition-colors self-start"
           >
@@ -157,22 +218,21 @@ export default function MarketPage() {
       <div className="p-6 rounded-2xl bg-[#0F172A] border border-white/[0.08] space-y-5">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
+            <label htmlFor="market-role-select" className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
               Engineering Domain
             </label>
             <select
+              id="market-role-select"
               value={role}
               onChange={(e) => setRole(e.target.value)}
               className="w-full bg-slate-900 border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
             >
-              {(config?.roles || [
-                "Software Engineer",
-                "Frontend Developer",
-                "Backend Developer",
-                "Full Stack Developer",
-                "Machine Learning Engineer",
-                "DevOps Engineer",
-              ]).map((r: string) => (
+              {role && !availableRoles.includes(role) && (
+                <option value={role}>
+                  {role}{resumeRole === role ? " (From Resume)" : ""}
+                </option>
+              )}
+              {availableRoles.map((r: string) => (
                 <option key={r} value={r}>
                   {r}
                 </option>
@@ -181,22 +241,19 @@ export default function MarketPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
+            <label htmlFor="market-location-select" className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
               Geographic Region
             </label>
             <select
+              id="market-location-select"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               className="w-full bg-slate-900 border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
             >
-              {(config?.locations || [
-                "Bangalore, INDIA",
-                "Hyderabad, INDIA",
-                "San Francisco, US",
-                "New York, US",
-                "London, UK",
-                "Remote Global",
-              ]).map((loc: string) => (
+              {location && !availableLocations.includes(location) && (
+                <option value={location}>{location}</option>
+              )}
+              {availableLocations.map((loc: string) => (
                 <option key={loc} value={loc}>
                   {loc}
                 </option>
@@ -205,10 +262,11 @@ export default function MarketPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
+            <label htmlFor="market-seniority-select" className="block text-xs font-semibold text-slate-300 mb-2 uppercase tracking-wider">
               Seniority Tier
             </label>
             <select
+              id="market-seniority-select"
               value={seniority}
               onChange={(e) => setSeniority(e.target.value)}
               className="w-full bg-slate-900 border border-white/[0.08] rounded-xl px-4 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
@@ -221,6 +279,7 @@ export default function MarketPage() {
         </div>
 
         <button
+          type="button"
           onClick={handleSearch}
           disabled={status === "loading"}
           className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold text-xs transition-all shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 disabled:opacity-50"
@@ -237,6 +296,13 @@ export default function MarketPage() {
             </>
           )}
         </button>
+
+        {status === "error" && errorMessage && (
+          <div role="alert" className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs">
+            <AlertCircle size={15} className="shrink-0 text-rose-400" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
       </div>
 
       {/* Results Panel */}
