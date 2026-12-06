@@ -1,35 +1,30 @@
 # ADR-002: Hybrid Deterministic Grounding Over Pure-LLM Generation
 
-## Status
-Accepted
-
-## Date
-2026-12-06
+| Field | Value |
+| :--- | :--- |
+| **Status** | Accepted |
+| **Date** | 2026-12-06 |
+| **Primary Files** | [`ats_engine.py`](../../backend/app/core/resume/ats_engine.py), [`core/market/service.py`](../../backend/app/core/market/service.py), [`evaluator.py`](../../backend/app/core/interview/evaluator.py), [`feedback.py`](../../backend/app/core/interview/feedback.py) |
 
 ## Context
-Unconstrained LLM outputs in career tools frequently introduce factual hallucinations that break user trust:
-* **Resumes:** LLMs invent fake achievement metrics (e.g., `"99.9% uptime"`, `"10,000+ users"`), miscount college degree dates as paid work experience, or list skills already present on the resume (and IDEs like VS Code) as "missing gaps."
-* **Job Market Research:** LLMs fabricate salary numbers, invent employer names not hiring for the location, or output arbitrary skill frequencies.
-* **Mock Interviews:** Unconstrained final feedback can assign inflated high scores even when answers were skipped, name-only, or incomplete.
+Pure prompt-based career tools suffer from severe factual drift that erodes user confidence:
+* **Resume Analysis:** LLMs invent fake metrics (e.g., `"99.9% uptime"`), count university degree years as work experience, and flag already-known skills or IDEs (`VS Code`) as missing gaps.
+* **Market Intelligence:** LLMs hallucinate regional salary ranges and invent company names not supported by hiring listings.
+* **Interview Scoring:** Unconstrained end-of-session prompts give inflated scores even when answers were blank, off-topic, or unreached due to early exit.
 
 ## Decision
-Adopt a **hybrid deterministic + grounded LLM** design across all scoring and factual extraction modules:
-1. **Resume (`backend/app/core/resume/ats_engine.py` & `modules/resume/service.py`):** Compute deterministic baseline scores (`0–35` keywords, `0–30` achievements, `0–20` action verbs, `0–15` structure), canonicalize skill aliases (`SKILL_ALIASES`), filter trivial IDE tools (`TRIVIAL_IDE_TOOLS`) and already-satisfied gaps (`_filter_false_gaps`), and inject the deterministic ground truth into `_RESUME_SYSTEM_PROMPT` with strict anti-fabrication rules.
-2. **Market (`backend/app/core/market/service.py`):** Fetch live Tavily web results (+ deep-scrape up to 3 short URLs), compute deterministic baseline salary/hiring metrics (`extract_metrics_deterministic`), ground skills and companies directly in retrieved source documents (`_ground_skills_in_sources`, `_verify_hiring_companies`), and restrict the LLM to a single structured summary (`_llm_summary`, with `run_market_agent` explicitly skipping redundant second LLM calls when live sources already exist).
-3. **Interview Scoring (`backend/app/core/interview/evaluator.py` & `feedback.py`):** Evaluate each answered round separately via a strict `0–100` rubric, pass only `answered_phases` vs `unreached_phases` into final scorecard generation, and enforce post-LLM reconciliation (`reconcile_scorecard_with_evidence`, `combine_final_score`).
+Combine **deterministic computation and evidence verification** with constrained structured LLM generation across all factual pipelines:
+1. **Resume (`ats_engine.py` & `modules/resume/service.py`):** Compute deterministic baseline scores (`keywords 0–35`, `achievements 0–30`, `action_verbs 0–20`, `formatting_and_length 0–15`), normalize skills via `SKILL_ALIASES`, evaluate role coverage (`resume_rag_pipeline.json`), inject deterministic ground truth into the prompt, and post-filter false gaps (`_filter_false_gaps`, `TRIVIAL_IDE_TOOLS`).
+2. **Market (`core/market/service.py`):** Retrieve live Tavily results (+ deep-scrape up to `3` short URLs), run deterministic regex extraction (`extract_metrics_deterministic`), verify skills/employers against retrieved document text (`_ground_skills_in_sources`, `_verify_hiring_companies`), and restrict LLM usage to a single structured extraction pass (`_llm_summary`).
+3. **Mock Interview (`evaluator.py`, `feedback.py`):** Score each answer incrementally against a strict `0–100` rubric, pass explicit `answered_phases` vs `unreached_phases` lists into scorecard generation, and enforce deterministic reconciliation (`reconcile_scorecard_with_evidence`, `combine_final_score`).
 
 ## Alternatives Considered
 
-### Pure End-to-End Prompting
-* **Pros:** Faster to write initially; fewer parser/regex utilities to maintain.
-* **Cons:** Prone to hallucinated salaries, false-positive skill gaps, non-deterministic ATS scores on re-upload, and inconsistent interview grading.
-* **Rejected:** Violated accuracy requirements verified by `test_*_accuracy.py` suites.
-
-### Pure Rule-Based Systems (No LLM)
-* **Pros:** Zero token cost, sub-50ms execution.
-* **Cons:** Rigid feedback, cannot personalize recruiter pitches, project interview questions, or nuanced answer critiques.
-* **Rejected:** Used only as fallback paths when LLMs are unavailable.
+| Alternative | Pros | Cons | Outcome |
+| :--- | :--- | :--- | :--- |
+| **Pure End-to-End Prompting** | Fast initial implementation | High hallucination rate; non-deterministic ATS scoring | **Rejected** |
+| **Pure Rule-Based Heuristics** | Zero LLM tokens, `<50ms` latency | Cannot generate personalized recruiter pitches or adaptive technical follow-ups | **Rejected** (kept as fallbacks) |
 
 ## Consequences
-* **Positive:** Drastically reduces fabricated numbers, duplicate gap labels, and phantom companies; enables offline accuracy regression testing (`test_resume_accuracy.py`, `test_market_accuracy.py`, `test_interview_accuracy.py`, `test_roadmap_accuracy.py`).
-* **Negative / Trade-offs:** Deterministic regex/alias tables (`SKILL_ALIASES`, `_DOMAIN_SKILL_CATALOG`, `CITY_TO_COUNTRY`) require occasional maintenance as new frameworks and roles emerge.
+* **Positive:** Verifiably prevents fabricated numbers and unassessed category inflation; makes regression testing deterministic via `tests/test_*_accuracy.py`.
+* **Negative / Trade-offs:** Keyword catalogs (`SKILL_ALIASES`, `_DOMAIN_SKILL_CATALOG`, `CITY_TO_COUNTRY`) require periodic updates as stacks evolve.

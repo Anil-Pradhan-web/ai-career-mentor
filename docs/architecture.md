@@ -1,145 +1,162 @@
 # Architecture Overview
 
-AI Career Mentor is structured as a two-package monorepo (`backend/` + `frontend/`) where the **FastAPI backend** follows a vertical-slice domain module layout (`app/modules/*`) backed by shared core engines (`app/core/*`) and a unified LLM routing layer (`app/agents/registry.py` and `app/core/llm_client.py`).
+AI Career Mentor is organized as a modular monorepo combining a **vertical-slice FastAPI backend** (`backend/`) and a **type-safe React 18 SPA** (`frontend/`). Every user-facing AI module separates deterministic validation/scoring from LLM inference so outputs remain grounded, testable, and resilient under free-tier provider limits.
 
 ---
 
-## 1. Repository Layout
+## 1. Repository Map
 
 ```text
 ai-career-mentor/
 ├── .github/
-│   ├── workflows/ci.yml                 # 3-job parallel CI (Backend tests, Postgres migrations, Frontend build/audit)
-│   └── dependabot.yml                   # Weekly grouped minor/patch dependency updates
+│   ├── workflows/ci.yml                 # 3 parallel CI jobs (Backend pytest, Postgres Alembic smoke, Vite build + prod audit)
+│   └── dependabot.yml                   # Weekly grouped minor/patch updates across npm, pip & github-actions
+├── docs/                                # Engineering, API, SRE runbook, security & ADR documentation
 ├── backend/
-│   ├── alembic/versions/                # 6 sequential SQLAlchemy schema migrations
+│   ├── alembic/versions/                # 6 sequential PostgreSQL/SQLite migrations
+│   ├── data/resume_rag_pipeline.json    # Benchmark role skills & ecosystem tooling for resume alignment
 │   ├── app/
-│   │   ├── main.py                      # FastAPI factory, lifespan, middleware stack, /health & /ping
-│   │   ├── deps.py                      # Auth dependency re-exports (get_current_user)
-│   │   ├── agents/registry.py           # Shared HTTP client pool, circuit breakers, model rotation, JSON parser
-│   │   ├── api/                         # Thin router exports + /career history endpoints
+│   │   ├── main.py                      # Application factory, lifespan hooks, LIFO middleware, /health & /ping
+│   │   ├── deps.py                      # Auth dependency exports (get_current_user)
+│   │   ├── agents/registry.py           # Persistent HTTP pool, model rotation, circuit breakers, JSON repair
+│   │   ├── api/                         # Compatibility shims + /career history router
+│   │   ├── ai/                          # Standalone AI primitives (UnifiedLLMClient, Embeddings, VectorStore, CircuitBreaker)
 │   │   ├── core/
-│   │   │   ├── config.py                # Pydantic BaseSettings + production SQLite/SECRET_KEY guards
+│   │   │   ├── config.py                # Pydantic BaseSettings + production SQLite/SECRET_KEY validation
 │   │   │   ├── database.py              # SQLAlchemy engine & SessionLocal
-│   │   │   ├── security.py              # bcrypt hashing & HS256 JWT access/refresh tokens
-│   │   │   ├── cache.py                 # 7-day Redis AI response cache + in-memory fallback
-│   │   │   ├── limiter.py               # SlowAPI proxy-aware IP limiter (CF / X-Forwarded-For / X-Real-IP)
-│   │   │   ├── rate_limit.py            # Per-user DAILY_LIMIT_* & GAP_BLOCK_DAYS_* enforcement
-│   │   │   ├── llm_config.py            # Per-agent model/temperature/fallback profiles
-│   │   │   ├── llm_client.py            # Typed LLM invocation wrappers per agent
-│   │   │   ├── search_engine.py         # Roadmap link verification & resource search (DDGS + HTTP checks)
-│   │   │   ├── interview/               # WebSocket orchestrator, prompts, evaluator, feedback, guardrails, constants
+│   │   │   ├── security.py              # bcrypt hashing & HS256 access/refresh JWT utilities
+│   │   │   ├── cache.py                 # 7-day SHA-256 Redis cache + in-memory fallback
+│   │   │   ├── limiter.py               # SlowAPI proxy-aware IP limiter (Cloudflare / X-Forwarded-For / X-Real-IP)
+│   │   │   ├── rate_limit.py            # Per-user DAILY_LIMIT_* counters & GAP_BLOCK_DAYS_* cooldowns
+│   │   │   ├── llm_config.py            # AGENT_PROFILES, env overrides & fallback chains
+│   │   │   ├── llm_client.py            # Typed entrypoints per AI domain
+│   │   │   ├── search_engine.py         # DuckDuckGo + domain-weighted HTTP verification for roadmap links
+│   │   │   ├── interview/               # WebSocket orchestrator, evaluator, feedback, prompts, guardrails, memory, constants
 │   │   │   ├── market/service.py        # Tavily search, page scraping & deterministic regex extraction
 │   │   │   ├── resume/ats_engine.py     # Deterministic ATS scoring, alias canonicalization & RAG alignment
-│   │   │   ├── roadmap/                 # Structure/batch agents, JSON repair & skill-gap coverage validator
-│   │   │   └── voice/voice_engine.py    # Edge-TTS primary + Groq Orpheus WAV fallback + LRU audio cache
-│   │   ├── ai/                          # Standalone AI client/embedding/vector primitives (covered in subsystem tests)
-│   │   ├── models/                      # ORM models (models.py) & Pydantic schemas (schemas.py, validation.py)
+│   │   │   ├── roadmap/                 # Structure/details agents, normalization & skill-gap repair
+│   │   │   └── voice/voice_engine.py    # Edge-TTS primary + Groq Orpheus WAV fallback + 50MB LRU cache
+│   │   ├── models/                      # Shared ORM models (models.py) & Pydantic schemas/validators
 │   │   └── modules/                     # Vertical slices: auth, resume, roadmap, market, linkedin, interview, user
-│   ├── data/resume_rag_pipeline.json    # Benchmark role skills & toolchains for resume alignment
-│   ├── requirements.txt
-│   └── tests/                           # 193 tests (unit, accuracy, production readiness, and E2E tiers 1–4)
+│   └── tests/                           # 193 tests (unit, accuracy, production readiness & E2E tiers 1–4)
 └── frontend/
     ├── src/
     │   ├── App.tsx                      # GoogleOAuthProvider + AuthProvider + BrowserRouter + Toaster
-    │   ├── routes.tsx                   # Public routes & ProtectedRoute dashboard layout + lazy InterviewPage
-    │   ├── context/AuthContext.tsx      # JWT & Google login state
-    │   ├── components/                  # Feature panels, landing sections, dashboard layout, interview UI
-    │   ├── pages/                       # Landing, Login, Register, Overview, Resume, Roadmap, Market, LinkedIn, Interview
-    │   └── services/                    # Axios API clients per module
-    ├── package.json
-    ├── tsconfig.json
-    └── vercel.json                      # SPA history fallback rewrite + security headers
+    │   ├── routes.tsx                   # Public routes + ProtectedRoute dashboard shell + lazy InterviewPage
+    │   ├── context/AuthContext.tsx      # Token storage, refresh & session bootstrap
+    │   ├── services/                    # Axios clients per domain module
+    │   ├── pages/                       # Landing, Auth & 6 Dashboard pages
+    │   └── components/                  # Panels, charts, forms, Monaco interview arena & scorecard UI
+    ├── tsconfig.json                    # Scoped typeRoots (./node_modules/@types)
+    └── vercel.json                      # SPA rewrites + X-Content-Type-Options / Referrer-Policy headers
 ```
 
-> **Note on `backend/app/ai/` and `langgraph`:** Live HTTP/WebSocket handlers route through `app/core/llm_client.py` + `app/agents/registry.py` (for REST endpoints) and `app/core/interview/llm.py` (for async interview streaming). `backend/app/ai/` (`UnifiedLLMClient`, `RemoteEmbeddingsClient`, `VectorStore`) is currently tested as an isolated subsystem (`tests/test_ai_subsystem.py`), and `langgraph` is declared in `requirements.txt` while production pipelines currently execute directly across `app/modules/*` and `app/core/*`.
+> **Runtime vs. Subsystem Modules Note:** All live HTTP and WebSocket routes invoke `app/core/llm_client.py` → `app/agents/registry.py` (REST) or `app/core/interview/llm.py` (async streaming). `backend/app/ai/` provides standalone AI subsystem classes (`UnifiedLLMClient`, `RemoteEmbeddingsClient`, `VectorStore`, `CircuitBreaker`) exercised by `tests/test_ai_subsystem.py`. Likewise, `langgraph` is declared in `backend/requirements.txt`, while active request flows execute directly within `app/modules/*` and `app/core/*`.
 
 ---
 
-## 2. LLM Routing & Failover Architecture
+## 2. Multi-Provider LLM Routing & Failover
 
-Every AI call passes through `LLMConfigManager` (`backend/app/core/llm_config.py`), which resolves provider/model overrides in priority order (`runtime provider arg` → `AGENT_<NAME>_* env vars` → `AGENT_PROFILES` → `GROQ_MODEL`/`GOOGLE_MODEL` pools).
+`LLMConfigManager` (`backend/app/core/llm_config.py`) resolves inference settings in priority order:
 
-### Default Failover Chain
-1. **Groq Primary Pool (`GROQ_MODEL`):** `openai/gpt-oss-120b` → `openai/gpt-oss-20b` → `qwen/qwen3.8-27b`
-2. **Google Gemini Failover (`GOOGLE_MODEL`):** `gemini-2.5-flash` → `gemini-2.5-flash-lite`
-3. **Deterministic / Programmatic Fallbacks:**
-   * **Resume:** `analyze_resume_deterministically` + `evaluate_rag_alignment`
-   * **Roadmap:** `_generate_fallback_roadmap` (rule-based 8-week curriculum covering supplied skill gaps)
-   * **Market:** `extract_metrics_deterministic` from retrieved Tavily documents (`is_live=False` if no live sources exist)
-   * **LinkedIn:** `_get_fallback_linkedin_strategy`
-   * **Interview Evaluator:** `_rule_based_evaluation` (`evaluator.py`) and `build_fallback_feedback_report` (`feedback.py`)
+1. Runtime `provider` parameter (`"groq"` or `"google"`)
+2. Per-agent environment overrides (`AGENT_<NAME>_PROVIDER`, `AGENT_<NAME>_MODEL`, `AGENT_<NAME>_TEMPERATURE`)
+3. Static `AGENT_PROFILES` defaults + model pools (`GROQ_MODEL`, `GOOGLE_MODEL`)
 
-In `backend/app/agents/registry.py`, transient `429` rate-limit or `404` model errors rotate across candidate models first before tripping a per-provider circuit breaker (`_CB_FAIL_THRESHOLD = 4`, cooldown `20s`–`60s`; `3600s` on `401`/`402`/`403` permanent auth/billing errors) and failing over to the next configured provider.
+```mermaid
+stateDiagram-v2
+    [*] --> GroqPrimary : "openai/gpt-oss-120b"
+    GroqPrimary --> GroqFallback1 : "429 Rate Limit / 404"
+    GroqFallback1 --> GroqFallback2 : "429 / Error (openai/gpt-oss-20b)"
+    GroqFallback2 --> ProviderBreaker : "All Groq candidates exhausted (qwen/qwen3.8-27b)"
+
+    ProviderBreaker --> GeminiFlash : "Trip Groq Circuit Breaker (20s-60s; 3600s on 401/403)"
+    GeminiFlash --> GeminiLite : "429 / Error (gemini-2.5-flash)"
+    GeminiLite --> DeterministicFallback : "All LLM providers unavailable (gemini-2.5-flash-lite)"
+
+    GroqPrimary --> [*] : "Success (Reset Breaker)"
+    GroqFallback1 --> [*] : "Success"
+    GroqFallback2 --> [*] : "Success"
+    GeminiFlash --> [*] : "Success"
+    GeminiLite --> [*] : "Success"
+    DeterministicFallback --> [*] : "Degraded Deterministic Output"
+```
+
+### Per-Module Deterministic Fallbacks
+When all LLM providers are exhausted or offline, requests degrade cleanly without crashing:
+* **Resume (`/resume/analyze`):** `analyze_resume_deterministically` + `evaluate_rag_alignment` (`_is_fallback=True`, quota not charged).
+* **Roadmap (`/roadmap/generate`):** `_generate_fallback_roadmap` constructs an 8-week plan from supplied `skill_gaps` + verified resource enrichment.
+* **Market (`/market/trends`):** `extract_metrics_deterministic` parses salary bands, hiring companies, and trend signals from live Tavily search results (returns `is_live=False` if Tavily returns no context, skipping quota charge).
+* **LinkedIn (`/linkedin/optimize`):** `_get_fallback_linkedin_strategy` synthesizes role-specific headlines, bio, DM templates, and post draft (`_is_fallback=True`).
+* **Interview (`/interview/ws/{id}`):** `_rule_based_evaluation` (`evaluator.py`) scores answers deterministically and `build_fallback_feedback_report` (`feedback.py`) computes evidence-grounded scorecards.
 
 ---
 
-## 3. Adaptive Mock Interview Flow
+## 3. Core Pipeline Internals
 
-The mock interview subsystem (`backend/app/core/interview/`) runs a **6-phase fresher interview** over a persistent WebSocket (`WS /interview/ws/{session_id}`):
+### A. Hybrid Resume Analysis Pipeline
+1. **PDF Ingestion & Sanitization:** Validates `.pdf` extension, MIME allowlist, `%PDF-` header signature, and `5 MB` cap (`MAX_RESUME_BYTES`). Extracts text via `pdfplumber`, sanitizes injection characters (`{`, `}`, triple backticks), and caps LLM input at `MAX_RESUME_CHARS = 6000`.
+2. **Deterministic Baseline (`ats_engine.py`):** Scans up to `15,000` chars (`MAX_TEXT_LENGTH`) to compute ground-truth canonical skills (`SKILL_ALIASES`), internship/work experience duration (excluding education dates), and baseline ATS category scores (`keywords 0–35`, `achievements 0–30`, `action_verbs 0–20`, `formatting_and_length 0–15`).
+3. **LLM + Post-Processing (`modules/resume/service.py`):** Injects the deterministic baseline + `resume_rag_pipeline.json` benchmarks into `_RESUME_SYSTEM_PROMPT`. `ResumeAnalysisModel` caps and reconciles `ats_score` to the exact sum of the 4 breakdown categories; `_filter_false_gaps` strips trivial IDE tools (`VS Code`, `IntelliJ`) and gaps already covered by candidate aliases.
 
-1. **Q1 · Warm Introduction**
-2. **Q2 · Core CS Fundamentals** (selected dynamically from `CORE_CS_QUESTION_TOPICS`, avoiding recent user interview questions)
-3. **Q3 · LeetCode Coding Challenge** (renders a `ProblemCard` + lazy-loaded Monaco Editor in `InterviewInterface.tsx`, `requires_code=True`)
-4. **Q4 · Resume Project Discussion** (grounded in compressed latest parsed `Resume`)
-5. **Q5 · Role Domain & Simple Design** (calibrated to role category: `swe`, `data_ai`, `infra_cloud`, `security`, `product_design`, `gaming`, `specialized`)
-6. **Q6 · Company Domain & Culture Fit** (calibrated to `100` `COMPANY_PROFILES`)
+### B. 6-Phase Adaptive Mock Interview Loop
+Calibrated specifically for **fresher engineering interviews** (`100` `COMPANY_PROFILES`, `33` `TARGET_ROLES` across `7` role categories, avoiding repeat Q2 CS questions and Q3 coding problems from recent sessions):
 
 ```mermaid
 sequenceDiagram
-    participant C as Candidate Browser
-    participant WS as FastAPI WebSocket Manager
-    participant E as Private Evaluator (LLM Judge)
-    participant I as Interviewer Stream (Groq/Gemini)
-    participant TTS as Edge-TTS / Orpheus Queue
+    participant Client as Browser (React + Monaco + SpeechRecognition)
+    participant WS as websocket_manager.py
+    participant Eval as evaluator.py (Private LLM Judge)
+    participant Stream as llm.py (Groq / Gemini Stream)
+    participant TTS as voice_engine.py (Edge-TTS / Orpheus)
     participant DB as PostgreSQL
 
-    C->>WS: Connect WS /interview/ws/{session_id} (JWT via subprotocol)
-    WS->>DB: Load user, resume summary, history & topic exclusions
-    WS->>I: Stream Q1 turn (8-word fragments + TTS sentence batching)
-    I-->>C: interviewer_stream fragments
-    I->>TTS: Enqueue clean sentences (non-blocking asyncio.Queue)
-    TTS-->>C: Base64 mp3/wav audio chunks
-    WS-->>C: Final question JSON frame (persisted to DB)
+    Client->>WS: Connect WS /interview/ws/{session_id}
+    WS->>DB: Authenticate JWT & load Resume summary + past session hints
+    WS->>Stream: Generate Q1 Warm Introduction (streamed in 8-word fragments)
+    Stream-->>Client: interviewer_stream fragments
+    Stream->>TTS: Batch sentences (4 sentences or >= 240 chars) via asyncio.Queue
+    TTS-->>Client: Base64 audio chunks (mp3 or Orpheus wav)
+    WS-->>Client: Final Q1 JSON frame
 
-    loop Each Candidate Turn (up to Q6 + max 1 probe/phase)
-        C->>WS: Candidate text / code / conclude_early action
-        WS->>WS: Increment tts_generation (cancel stale audio)
-        WS->>E: evaluate_answer(phase, question, answer)
-        E-->>WS: Private AnswerEvaluation (score, verdict, next_action)
-        alt Verdict weak (hint) or strong follow-up probe
-            WS->>I: Stream follow-up / hint (stays on current phase)
-        else Advance or session complete
-            WS->>I: Stream next phase question OR concluding remark
-        end
-        opt After Q6 or early conclude
-            WS->>I: Generate structured 360-degree JSON scorecard
-            WS->>WS: reconcile_scorecard_with_evidence() + combine_final_score()
-            WS-->>C: feedback frame + completed event
+    loop Q1 through Q6 (plus max 1 follow-up/hint per phase, 3 total probes)
+        Client->>WS: Candidate answer / code submission (<= 12,000 chars)
+        WS->>WS: tts_generation += 1 (cancels pending stale audio)
+        alt Coding clarification before implementation
+            WS->>Stream: Confirm constraints & invite Code Editor submission
+        else Answer evaluation
+            WS->>Eval: evaluate_answer(phase, question, answer)
+            Eval-->>WS: Private AnswerEvaluation (score 0-100, verdict, next_action)
+            WS->>DB: Charge daily/5-day quota once evaluated_turns >= 2
+            WS->>Stream: Stream adaptive hint, follow-up probe, next question, or wrap-up
         end
     end
+
+    WS->>Stream: Generate 360-degree JSON scorecard (answered vs unreached phases)
+    WS->>WS: reconcile_scorecard_with_evidence() + combine_final_score()
+    WS-->>Client: feedback frame + completed notification (close 1000)
 ```
 
 ---
 
 ## 4. Database Schema
 
-All ORM models are defined in `backend/app/models/models.py`, `backend/app/modules/auth/models.py`, and `backend/app/modules/user/models.py` (with `daily_analytics` created via Alembic migration `37afd80d5cd7` and extended in `4f8e9a1b2c3d`):
+Defined in `backend/app/models/models.py`, `backend/app/modules/auth/models.py`, and `backend/app/modules/user/models.py` (with `daily_analytics` managed via Alembic migrations `37afd80d5cd7` and `4f8e9a1b2c3d`):
 
 ```mermaid
 erDiagram
-    USERS ||--o{ RESUMES : uploads
-    USERS ||--o{ CAREER_ROADMAPS : generates
-    USERS ||--o{ MARKET_ANALYSES : queries
-    USERS ||--o{ INTERVIEW_SESSIONS : practices
-    USERS ||--o{ ACTIVITY_LOGS : records
-    USERS ||--o{ CAREER_ANALYSES : stores
+    USERS ||--o{ RESUMES : "owns"
+    USERS ||--o{ CAREER_ROADMAPS : "owns"
+    USERS ||--o{ MARKET_ANALYSES : "owns"
+    USERS ||--o{ INTERVIEW_SESSIONS : "owns"
+    USERS ||--o{ ACTIVITY_LOGS : "records"
+    USERS ||--o{ CAREER_ANALYSES : "owns"
 
     USERS {
         string id PK
         string email UK
         string name
-        string hashed_pw "nullable for Google OAuth"
+        string hashed_pw "Nullable for Google OAuth users"
         datetime created_at
     }
     RESUMES {
@@ -169,7 +186,7 @@ erDiagram
         string id PK
         string user_id FK
         string target_role
-        json chat_history "includes session_meta envelope"
+        json chat_history "Envelope session_meta + conversation frames"
         float score
         string status "in_progress | completed"
         datetime created_at
@@ -198,20 +215,10 @@ erDiagram
 
 ---
 
-## 5. Middleware, Caching & Rate Limiting
+## 5. Middleware Stack, Caching & Quotas
 
-### Middleware Execution Order (`backend/app/main.py`)
-Because Starlette applies middleware LIFO (last added wraps outermost), `app/main.py` registers:
-1. Logging middleware (`→ METHOD /path | Origin` and latency logging)
-2. `SlowAPIMiddleware`
-3. `CORSMiddleware` (outermost, ensuring `429` and `500` error responses still return valid CORS headers for configured origins and `https://*.vercel.app` / localhost ports)
-
-### Caching & Abuse Protection
-* **AI Response Cache (`backend/app/core/cache.py`):** Caches SHA-256 keyed responses (`ai_cache:{prefix}:{hash}`) for **7 days** (`604,800s`) in Upstash Redis (falling back to in-memory dictionary if Redis is offline; bypassed when `settings.DEBUG` is `True`). Cache hits on Resume, Roadmap, and LinkedIn return saved analysis immediately with zero LLM token usage (daily user quota still increments unless using deterministic fallback).
-* **IP Rate Limiting (`backend/app/core/limiter.py`):** SlowAPI extracts client IP via `cf-connecting-ip` → `x-forwarded-for` (first hop) → `x-real-ip` → remote address. Production defaults to `10000/day, 1000/hour` globally and `15/minute` (`AUTH_RATE_LIMIT`) on `/auth/register` and `/auth/login`.
-* **Per-User Feature Quotas & Gap Blocks (`backend/app/core/rate_limit.py`):** Tracked in Upstash Redis (`usage:{uid}:{feature}:{YYYY-MM-DD}` and `usage_block:{uid}:{feature}`), bypassed only when `settings.DEBUG` is `True`:
-  * `interview`: `1/day` + `5-day` gap block after completion
-  * `roadmap`: `1/day` + `5-day` gap block
-  * `resume`: `1/day` + `5-day` gap block
-  * `linkedin`: `1/day` (`0-day` gap block)
-  * `market`: `1/day` (no gap block)
+* **LIFO Middleware Order (`app/main.py`):** Registered as Logging Middleware → `SlowAPIMiddleware` → `CORSMiddleware`, making CORS the outermost wrapper so `429` rate-limit and `500` error responses always preserve CORS headers.
+* **7-Day Response Cache (`app/core/cache.py`):** Resume (`resume_v6`), Roadmap (`roadmap_v7`), and LinkedIn (`linkedin_opt_v5`) cache deterministic JSON payloads in Upstash Redis under `ai_cache:{prefix}:{sha256}` for `604,800s` (bypassed when `settings.DEBUG=True`, degrades to in-memory dictionary if Redis is offline).
+* **Two-Layer Rate Limiting:**
+  1. **IP Layer (`core/limiter.py`):** SlowAPI resolves client IP across reverse-proxy headers (`cf-connecting-ip` → `x-forwarded-for` → `x-real-ip` → peer host) with production limits of `10000/day, 1000/hour` and `15/minute` on `/auth/register` & `/auth/login`.
+  2. **User Feature Quotas (`core/rate_limit.py`):** Enforced in Redis per UTC date (`usage:{uid}:{feature}:{YYYY-MM-DD}`) plus multi-day gap lockouts (`usage_block:{uid}:{feature}`), configurable via environment variables.

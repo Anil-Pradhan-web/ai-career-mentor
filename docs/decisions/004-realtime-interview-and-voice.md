@@ -1,32 +1,27 @@
 # ADR-004: WebSocket Interview Streaming, Private Evaluator & Edge-TTS Pipeline
 
-## Status
-Accepted
-
-## Date
-2026-12-06
+| Field | Value |
+| :--- | :--- |
+| **Status** | Accepted |
+| **Date** | 2026-12-06 |
+| **Primary Files** | [`websocket_manager.py`](../../backend/app/core/interview/websocket_manager.py), [`evaluator.py`](../../backend/app/core/interview/evaluator.py), [`voice_engine.py`](../../backend/app/core/voice/voice_engine.py) |
 
 ## Context
-A mock interview feels unnatural if the user waits 5–10 seconds for a full LLM completion plus full audio synthesis on every turn, or if an uncalibrated interviewer LLM lets a weak/off-topic answer pass unchallenged and leaks numeric scores in chat.
+Mock interviews require conversational responsiveness, adaptive follow-up depth, spoken audio output, and accurate final grading without incurring paid realtime voice API costs or leaking numeric per-turn scores into the visible interviewer dialogue.
 
 ## Decision
-Design the interview arena (`backend/app/core/interview/`) around three decoupled patterns:
-1. **Persistent WebSocket Streaming (`websocket_manager.py`, `llm.py`):** Stream interviewer responses in `8`-word WebSocket fragments (`interviewer_stream`) so text renders immediately while tokens are still generating. Authenticate via `Sec-WebSocket-Protocol` (`access_token` / `bearer`), `Authorization` header, query param, or post-accept `auth` frame.
-2. **Private Per-Turn Judge (`evaluator.py`):** After each candidate response (excluding coding clarifications), run a fast structured JSON call (`evaluate_answer`, `max_tokens=900`, `temperature=0.2`, `timeout=12.0s`) BEFORE the next interviewer turn. Inject qualitative-only internal guidance (`build_evaluation_guidance` — explicitly omitting raw scores) to decide between a hint/follow-up probe (capped at `1` probe per phase and `3` total probes) or advancing phases.
-3. **Non-Blocking TTS Worker (`voice_engine.py` + `websocket_manager.py`):** Batch clean sentences (`TTS_BATCH_SENTENCES = 4`, `TTS_BATCH_MIN_CHARS = 240`) into an `asyncio.Queue` processed concurrently via Microsoft **Edge-TTS** (`en-US-AvaNeural` / `en-US-AriaNeural`, bounded by `TTS_SEMAPHORE = Semaphore(2)` and an in-memory `50 MB` LRU cache), failing over to **Groq Orpheus** (`canopylabs/orpheus-v1-english`, `300s` cooldown) if Edge-TTS blocks. A `tts_generation` counter discards stale audio whenever the candidate submits a new turn or toggles audio off. Client speech-to-text uses the browser Web Speech API (`0` backend audio tokens).
+Implement a decoupled real-time WebSocket interview architecture (`WS /interview/ws/{session_id}`):
+1. **Chunked Token Streaming (`core/interview/llm.py`):** Stream interviewer completions in `8`-word `interviewer_stream` fragments with sentence buffering (`TTS_BATCH_SENTENCES = 4` or `TTS_BATCH_MIN_CHARS = 240`).
+2. **Private Per-Turn Judge (`evaluator.py`):** Run a fast non-stream JSON evaluation (`evaluate_answer`, `max_tokens=900`, `temperature=0.2`, `timeout=12.0s`) after each candidate turn and feed qualitative-only guidance (`build_evaluation_guidance`) into the next turn to trigger hints or deep-dive probes (`<= 1` probe/phase, `<= 3` total probes).
+3. **Non-Blocking TTS Worker (`voice_engine.py`):** Process clean spoken text asynchronously in `persistent_tts_queue` via Microsoft **Edge-TTS** (`en-US-AvaNeural` / `en-US-AriaNeural`, bounded by `Semaphore(2)` + `50 MB` LRU cache), automatically falling back to **Groq Orpheus** (`canopylabs/orpheus-v1-english` WAV, `300s` cooldown) on Edge-TTS blocking. A monotonic `tts_generation` counter discards stale audio on user barge-in or mute toggle. Browser speech-to-text uses client-side Web Speech API (`0` server STT tokens).
 
 ## Alternatives Considered
 
-### Sequential REST Request/Response + Full Audio Wait
-* **Pros:** Simpler HTTP handlers, no WebSocket session state.
-* **Cons:** High perceived latency (LLM + TTS serial delay), cannot cancel in-flight audio on barge-in, harder to stream word fragments.
-* **Rejected:** Degrades conversational realism.
-
-### Paid Voice APIs (OpenAI Realtime / ElevenLabs / Whisper API)
-* **Pros:** Ultra-low latency voice cloning.
-* **Cons:** High per-minute cost unsuitable for a free-tier deployment.
-* **Rejected:** Edge-TTS + Groq Orpheus fallback + browser `SpeechRecognition` keeps voice synthesis free without external TTS billing.
+| Alternative | Pros | Cons | Outcome |
+| :--- | :--- | :--- | :--- |
+| **Blocking REST Turn Endpoints** | Simpler request/response cycle | Multi-second serial LLM + TTS latency; no barge-in audio cancellation | **Rejected** |
+| **Paid Realtime Voice APIs** | Built-in low-latency audio | High per-minute cost incompatible with free-tier showcase deployment | **Rejected** |
 
 ## Consequences
-* **Positive:** Interviewer text streams immediately (`<1s` time-to-first-chunk on Groq), audio plays sentence-by-sentence without blocking phase transitions, and final 360° scorecards reflect evidence-grounded per-phase scores (`>= 2` evaluated turns required before charging interview quota).
-* **Negative / Trade-offs:** Each full 6-question session executes roughly `14–16` LLM calls (`~18K–25K` tokens total), making per-minute TPM limits (`8K TPM` on Groq Free Plan) the primary concurrency constraint, mitigated via `reasoning_effort: "low"` and multi-model failover.
+* **Positive:** Near-instant first text chunks, concurrent non-blocking audio synthesis, evidence-backed 360° scorecards, and fair quota enforcement (charged only once `>= 2` answers are evaluated).
+* **Negative / Trade-offs:** A full 6-question interview averages `~14–16` LLM calls (`~18K–25K` tokens), making Groq's `8,000 TPM` per-model cap the primary concurrency bottleneck during simultaneous interviews.

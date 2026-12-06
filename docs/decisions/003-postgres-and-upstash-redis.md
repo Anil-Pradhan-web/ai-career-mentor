@@ -1,37 +1,26 @@
 # ADR-003: Neon PostgreSQL & Upstash Redis with Local Fallbacks
 
-## Status
-Accepted
-
-## Date
-2026-12-06
+| Field | Value |
+| :--- | :--- |
+| **Status** | Accepted |
+| **Date** | 2026-12-06 |
+| **Primary Files** | [`config.py`](../../backend/app/core/config.py), [`rate_limit.py`](../../backend/app/core/rate_limit.py), [`cache.py`](../../backend/app/core/cache.py), [`limiter.py`](../../backend/app/core/limiter.py) |
 
 ## Context
-The application must run cleanly in three distinct environments:
-1. **Local developer laptops** with zero infrastructure setup (`sqlite:///./dev.db`).
-2. **Ephemeral CI pipelines** (in-memory SQLite for 193 unit/E2E tests + real `postgres:16` service container for Alembic migration parity).
-3. **Production on Render Free tier** (`ai-career-mentor-anil`), where local container filesystems are ephemeral and workers restart/sleep, making in-memory state unsafe for user data or rate limiting.
+The platform runs across three distinct environments: local laptops (zero-setup onboarding), automated CI (`pytest` on SQLite + `postgres:16` migration checks), and Render Free tier (ephemeral containers that restart on deploy/inactivity). Storing user records, AI caches, or multi-day rate limits in container memory or local SQLite files loses state in production.
 
 ## Decision
-* **Primary Database:** Use **SQLAlchemy 2.0 + Alembic** targeting **Neon PostgreSQL** in production (`DATABASE_URL=postgresql://...sslmode=require`) and **SQLite** locally (`backend/app/core/config.py`). Enforce production startup guards when `APP_ENV=production`: `Settings.validate_and_normalize` raises `ValueError` on SQLite URLs or default placeholder `SECRET_KEY`, and normalizes `postgres://` to `postgresql://`.
-* **Cache & Rate Limiting:** Use **Upstash Redis** (`REDIS_URL=rediss://...`) for:
-  1. **SlowAPI IP rate limits** (`backend/app/core/limiter.py`, resolving real client IP from `cf-connecting-ip` / `x-forwarded-for`).
-  2. **Per-user daily quotas & 5-day gap blocks** (`backend/app/core/rate_limit.py`: `usage:{uid}:{feature}:{date}` and `usage_block:{uid}:{feature}`).
-  3. **7-day AI response cache** (`backend/app/core/cache.py`: `ai_cache:{prefix}:{sha256}`).
-* **Graceful Degradation:** When `REDIS_URL` is unset/unreachable or `DEBUG=True`, both `limiter.py` (`memory://`) and `rate_limit.py`/`cache.py` (in-memory dictionaries) fall back automatically without crashing startup.
+1. **Database (`Neon PostgreSQL` + `SQLite` dev):** Use SQLAlchemy 2.0 + Alembic with Neon PostgreSQL in production (`sslmode=require`) and SQLite locally (`dev.db` / `:memory:`). `Settings.validate_and_normalize` enforces non-SQLite `DATABASE_URL` and non-placeholder `SECRET_KEY` whenever `APP_ENV=production`.
+2. **Distributed State (`Upstash Redis`):** Store SlowAPI IP limits (`limiter.py`), per-user `DAILY_LIMIT_*` / `GAP_BLOCK_DAYS_*` locks (`rate_limit.py`), and 7-day SHA-256 AI response caches (`cache.py`) in TLS Upstash Redis (`rediss://...`).
+3. **Zero-Config Local/Test Fallback:** When `REDIS_URL` is unset/unreachable or `DEBUG=True`, `limiter.py` (`memory://`), `rate_limit.py`, and `cache.py` degrade cleanly to process-local in-memory structures.
 
 ## Alternatives Considered
 
-### SQLite in Production on Persistent Disk
-* **Pros:** No external DB needed.
-* **Cons:** Render free tier has no persistent disk across deploys, and SQLite write locks hinder concurrent async WebSocket updates.
-* **Rejected:** Explicitly blocked by `Settings.validate_and_normalize` in production.
-
-### PostgreSQL-Only Rate Limiting & Caching
-* **Pros:** One fewer managed service (`Upstash`).
-* **Cons:** Adds database round-trips on every request for transient TTL counters (`7-day` cache, `15/min` auth throttling, `5-day` TTL blocks) and burns Neon active compute hours.
-* **Rejected:** Redis TTL keys fit rate-limiting and caching natively.
+| Alternative | Pros | Cons | Outcome |
+| :--- | :--- | :--- | :--- |
+| **SQLite in Production** | No external DB | Ephemeral container disk wipes data; poor concurrent async write handling | **Rejected** |
+| **PostgreSQL for Rate Limits & Caching** | Single stateful service | Adds DB query latency to every API call and consumes Neon compute time for TTL keys | **Rejected** |
 
 ## Consequences
-* **Positive:** Production restarts preserve both database history and rate-limit blocks; developers can onboard locally without installing Postgres or Redis; CI validates real PostgreSQL migrations in `backend-postgres-migrations`.
-* **Negative / Trade-offs:** Schema changes require creating and running Alembic migrations (`alembic upgrade head`) and avoiding SQLite-only DDL assumptions (`5a9c3e2d1f0a` and `4f8e9a1b2c3d` use SQLAlchemy `inspect()` guards for idempotent PostgreSQL upgrades).
+* **Positive:** User history, 7-day AI caches, and 5-day quota blocks survive Render deploys; local setup requires zero Docker/DB installation; GitHub Actions CI catches Postgres migration issues before merge.
+* **Negative / Trade-offs:** Schema updates must be authored as PostgreSQL-compatible Alembic revisions (`4f8e9a1b2c3d` and `5a9c3e2d1f0a` use `sqlalchemy.inspect()` for idempotency).
