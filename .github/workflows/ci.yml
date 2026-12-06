@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-quality:
+    name: Backend Quality & Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies & linter
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt ruff
+
+      - name: Check Python dependency consistency
+        run: pip check
+
+      - name: Syntax & critical static checks
+        run: |
+          python -m compileall -q app tests
+          ruff check app tests --select E9,F63,F7,F82
+
+      - name: Run backend test suite
+        env:
+          CI: 'true'
+        run: pytest -q
+
+  backend-postgres-migrations:
+    name: PostgreSQL Migrations & Startup Smoke
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ai_career_mentor_ci
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD || 'ci_ephemeral_test_pw' }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Alembic migrations on PostgreSQL
+        env:
+          CI: 'true'
+          APP_ENV: production
+          DATABASE_URL: postgresql://ci_user:${{ secrets.CI_DB_PASSWORD || 'ci_ephemeral_test_pw' }}@localhost:5432/ai_career_mentor_ci
+          SECRET_KEY: ${{ secrets.CI_SECRET_KEY || 'ci-ephemeral-secret-key-at-least-32-characters-long' }}
+          REDIS_URL: ''
+        run: alembic upgrade head
+
+      - name: Verify FastAPI startup & PostgreSQL health
+        env:
+          CI: 'true'
+          APP_ENV: production
+          DATABASE_URL: postgresql://ci_user:${{ secrets.CI_DB_PASSWORD || 'ci_ephemeral_test_pw' }}@localhost:5432/ai_career_mentor_ci
+          SECRET_KEY: ${{ secrets.CI_SECRET_KEY || 'ci-ephemeral-secret-key-at-least-32-characters-long' }}
+          REDIS_URL: ''
+        run: |
+          python -c "
+          from fastapi.testclient import TestClient
+          from app.main import app
+          with TestClient(app) as client:
+              ping = client.get('/ping')
+              assert ping.status_code == 200, ping.text
+              health = client.get('/health')
+              assert health.status_code == 200, health.text
+              data = health.json()
+              assert data['status'] == 'ok', data
+              assert data['database']['status'] == 'connected', data
+          print('PostgreSQL startup & health checks passed')
+          "
+
+  frontend-quality:
+    name: Frontend Typecheck, Build & Audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Production build
+        env:
+          VITE_API_URL: http://localhost:8000
+          VITE_WS_URL: ws://localhost:8000
+          VITE_GOOGLE_CLIENT_ID: ci-placeholder-client-id
+        run: npm run build
+
+      - name: Bundle size summary
+        run: ls -lh dist/assets
+
+      - name: Security audit
+        run: npm audit --audit-level=high
