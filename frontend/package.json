@@ -21,7 +21,7 @@
     "react-dropzone": "^15.0.0",
     "react-hot-toast": "^2.6.0",
     "react-markdown": "^10.1.0",
-    "react-router-dom": "^6.28.0",
+    "react-router-dom": "^7.18.7",
     "recharts": "2.12.7",
     "tailwind-merge": "^2.5.4"
   },
