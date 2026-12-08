@@ -45,11 +45,20 @@ class InterviewDeleteResponse(BaseModel):
     message: str
 
 
+class InterviewTranscribeResponse(BaseModel):
+    text: str
+    provider: str
+    model: str
+    duration_ms: int
+    remaining_daily_clips: Optional[int] = None
+
+
 __all__ = [
     "InterviewHistoryItem",
     "InterviewHistoryResponse",
     "InterviewDetailResponse",
     "InterviewDeleteResponse",
+    "InterviewTranscribeResponse",
     "CandidateProfile",
     "AnswerEvaluation",
     "PhaseScore",

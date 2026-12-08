@@ -2,10 +2,12 @@ import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from 
 import {
     Send, Code2, Clock, Volume2, VolumeX,
     Loader2, Bot, CheckCircle2,
-    ArrowRight, Award, RotateCcw
+    ArrowRight, Award, RotateCcw,
+    Mic, Square, X
 } from "lucide-react";
 import { ChatMessage } from "./ChatMessage";
 import { getWsBaseUrl } from "@/services/client";
+import { useVoiceDictation, MAX_RECORDING_SECONDS } from "@/hooks/useVoiceDictation";
 
 const MonacoEditor = lazy(() => import("@monaco-editor/react"));
 
@@ -87,6 +89,7 @@ export default function InterviewInterface({
 
     const wsRef = useRef<WebSocket | null>(null);
     const messageFeedRef = useRef<HTMLDivElement>(null);
+    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const currentAudioRef = useRef<HTMLAudioElement | null>(null);
     const audioQueueRef = useRef<Array<{ audio: string; format: string }>>([]);
     const isPlayingRef = useRef(false);
@@ -493,14 +496,81 @@ export default function InterviewInterface({
     };
 
     const isInterviewEnded = isConcluding || Boolean(feedbackData);
+    const isInputUnavailable = isInterviewEnded || isInputBlocked;
+
+    const handleTranscriptAppend = useCallback((chunk: string) => {
+        const cleanChunk = chunk.trim();
+        if (!cleanChunk) return;
+
+        const el = textareaRef.current;
+        const hasFocusedSelection =
+            typeof document !== "undefined" &&
+            document.activeElement === el &&
+            el !== null &&
+            typeof el.selectionStart === "number" &&
+            typeof el.selectionEnd === "number";
+
+        let nextCaretPos: number | null = null;
+        setInputVal((prev) => {
+            if (hasFocusedSelection && el) {
+                const start = el.selectionStart;
+                const end = el.selectionEnd;
+                const before = prev.slice(0, start);
+                const after = prev.slice(end);
+                const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
+                const needsTrailingSpace = after.length > 0 && !/^\s/.test(after);
+                const inserted =
+                    (needsLeadingSpace ? " " : "") +
+                    cleanChunk +
+                    (needsTrailingSpace ? " " : "");
+                const combined = (before + inserted + after).slice(0, 12000);
+                nextCaretPos = Math.min(combined.length, before.length + inserted.length);
+                return combined;
+            }
+            const separator = prev.length > 0 && !/\s$/.test(prev) ? " " : "";
+            const combined = (prev + separator + cleanChunk).slice(0, 12000);
+            nextCaretPos = combined.length;
+            return combined;
+        });
+
+        requestAnimationFrame(() => {
+            const target = textareaRef.current;
+            if (!target) return;
+            if (nextCaretPos !== null) {
+                try {
+                    target.focus();
+                    target.setSelectionRange(nextCaretPos, nextCaretPos);
+                } catch {
+                    // ignore selection errors if element unmounted or readonly
+                }
+            }
+        });
+    }, []);
+
+    const dictation = useVoiceDictation({
+        role,
+        company: companyName,
+        disabled: isInputUnavailable,
+        onBeforeStart: stopAudioPlayback,
+        onTranscript: handleTranscriptAppend,
+    });
+
     const hasEditedCode = codingMode && !isCodeSubmissionEmpty && Boolean(codeVal.trim());
-    const canSubmitAnswer = wsReady && !isInterviewEnded && !isInputBlocked && (Boolean(inputVal.trim()) || hasEditedCode);
+    const canSubmitAnswer =
+        wsReady &&
+        !isInterviewEnded &&
+        !isInputBlocked &&
+        dictation.status === "idle" &&
+        (Boolean(inputVal.trim()) || hasEditedCode);
 
     // Unified submission: sends text explanation + edited code together whenever coding editor has code
     const handleUnifiedSubmit = () => {
         const text = inputVal.trim();
         if (!canSubmitAnswer || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
 
+        if (dictation.status !== "idle") {
+            dictation.cancelRecording();
+        }
         stopAudioPlayback();
 
         let fullSubmission = text;
@@ -953,21 +1023,128 @@ export default function InterviewInterface({
 
                         {/* Candidate Answer Box */}
                         <div className={`${codingMode ? "min-h-[190px] lg:flex-[2] lg:min-h-[150px]" : "min-h-[220px] flex-1 lg:min-h-0"} flex flex-col p-4 sm:p-5 gap-3 overflow-hidden`}>
-                            <div className="flex items-center justify-between gap-2 shrink-0">
+                            <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
                                 <span className="text-sm font-semibold text-slate-100">
                                     {codingMode ? "Explanation & Approach Notes" : "Your Response"}
                                 </span>
-                                <span className="text-xs text-slate-400">
-                                    {isInputBlocked
-                                        ? "Waiting for interviewer..."
-                                        : codingMode
-                                            ? "Code + notes send together"
-                                            : `Question ${Math.min(questionCount, totalQuestions)} of ${totalQuestions}`}
-                                </span>
+                                <div className="flex items-center gap-2">
+                                    {dictation.isBrowserSpeechSupported && (
+                                        <div
+                                            role="group"
+                                            aria-label="Voice dictation engine"
+                                            className="inline-flex items-center rounded-lg border border-white/10 bg-[#070B13] p-0.5 text-[11px]"
+                                        >
+                                            <button
+                                                type="button"
+                                                aria-pressed={dictation.engine === "cloud"}
+                                                onClick={() => dictation.switchEngine("cloud")}
+                                                disabled={dictation.status === "transcribing"}
+                                                title="AI Mic (Groq Whisper + Gemini failover — best technical accuracy)"
+                                                className={`px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                                                    dictation.engine === "cloud"
+                                                        ? "bg-blue-600/30 text-blue-200 border border-blue-500/40"
+                                                        : "text-slate-400 hover:text-slate-200"
+                                                }`}
+                                            >
+                                                AI Mic
+                                            </button>
+                                            <button
+                                                type="button"
+                                                aria-pressed={dictation.engine === "browser"}
+                                                onClick={() => dictation.switchEngine("browser")}
+                                                disabled={dictation.status === "transcribing"}
+                                                title="Live Browser dictation (instant streaming on Chrome/Edge)"
+                                                className={`px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                                                    dictation.engine === "browser"
+                                                        ? "bg-blue-600/30 text-blue-200 border border-blue-500/40"
+                                                        : "text-slate-400 hover:text-slate-200"
+                                                }`}
+                                            >
+                                                Live
+                                            </button>
+                                        </div>
+                                    )}
+                                    <span className="text-xs text-slate-400">
+                                        {isInputBlocked
+                                            ? "Waiting for interviewer..."
+                                            : codingMode
+                                                ? "Code + notes send together"
+                                                : `Question ${Math.min(questionCount, totalQuestions)} of ${totalQuestions}`}
+                                    </span>
+                                </div>
                             </div>
 
+                            {dictation.status === "recording" && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs shrink-0">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                        <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse shrink-0" aria-hidden="true" />
+                                        <span className="font-semibold text-rose-200">
+                                            {dictation.engine === "browser" ? "Listening live..." : "Recording answer..."}
+                                        </span>
+                                        {dictation.engine === "cloud" && (
+                                            <div
+                                                aria-hidden="true"
+                                                className="w-16 h-1.5 rounded-full bg-slate-800 overflow-hidden"
+                                            >
+                                                <div
+                                                    className="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-75"
+                                                    style={{ width: `${Math.max(8, Math.round(dictation.audioLevel * 100))}%` }}
+                                                />
+                                            </div>
+                                        )}
+                                        <span
+                                            className={`tabular-nums font-mono font-semibold ${
+                                                dictation.isNearLimit ? "text-amber-300" : "text-slate-300"
+                                            }`}
+                                        >
+                                            {Math.floor(dictation.elapsedSeconds / 60)}:
+                                            {(dictation.elapsedSeconds % 60).toString().padStart(2, "0")} /{" "}
+                                            {Math.floor(MAX_RECORDING_SECONDS / 60)}:
+                                            {(MAX_RECORDING_SECONDS % 60).toString().padStart(2, "0")}
+                                        </span>
+                                        {dictation.isNearLimit && (
+                                            <span className="text-amber-300 font-medium hidden sm:inline">
+                                                ({MAX_RECORDING_SECONDS - dictation.elapsedSeconds}s left)
+                                            </span>
+                                        )}
+                                    </div>
+                                    <span className="text-[11px] text-slate-300">
+                                        Click Stop when done
+                                    </span>
+                                </div>
+                            )}
+
+                            {dictation.status === "transcribing" && (
+                                <div aria-live="polite" className="flex items-center gap-2 px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/30 text-xs text-blue-200 shrink-0">
+                                    <Loader2 size={14} className="animate-spin text-blue-400 shrink-0" />
+                                    <span>Converting speech to editable text...</span>
+                                </div>
+                            )}
+
+                            {dictation.interimText && dictation.status === "recording" && (
+                                <div aria-live="polite" className="px-3 py-1.5 rounded-lg bg-slate-800/70 border border-white/10 text-xs text-slate-300 italic truncate shrink-0">
+                                    {dictation.interimText}
+                                </div>
+                            )}
+
+                            {dictation.errorMessage && (
+                                <div role="alert" className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 shrink-0">
+                                    <span>{dictation.errorMessage}</span>
+                                    <button
+                                        type="button"
+                                        onClick={dictation.clearError}
+                                        aria-label="Dismiss voice notice"
+                                        className="p-1 text-amber-300 hover:text-white cursor-pointer shrink-0"
+                                    >
+                                        <X size={13} />
+                                    </button>
+                                </div>
+                            )}
+
                             <textarea
+                                ref={textareaRef}
                                 aria-label="Your interview answer"
+                                aria-describedby="voice-dictation-hint"
                                 onWheel={(e) => e.stopPropagation()}
                                 value={inputVal}
                                 onChange={(e) => setInputVal(e.target.value)}
@@ -981,34 +1158,96 @@ export default function InterviewInterface({
                                     isInputBlocked
                                         ? "Please wait for the next prompt..."
                                         : codingMode
-                                            ? "Explain your approach, time/space complexity, or ask a clarifying question before submitting..."
-                                            : "Write your full answer clearly here...\n\nTip: Use Enter for new lines so you can review everything before sending."
+                                            ? "Type or click Speak Answer to explain your approach, complexity, or ask clarifying questions..."
+                                            : "Type or click Speak Answer below — spoken text lands here so you can edit before sending."
                                 }
                                 disabled={isInputBlocked}
                                 className="flex-1 w-full rounded-xl bg-[#070B13] text-slate-100 placeholder:text-slate-500 border border-white/15 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/25 px-4 py-3.5 text-[15px] leading-relaxed resize-none overflow-y-auto disabled:opacity-60"
                             />
 
-                            <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-                                <div className="text-xs text-slate-400">
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                                <div className="text-xs text-slate-400 min-w-0">
                                     {wordCount > 0 ? (
                                         <span className={inputVal.length > 12000 ? "text-amber-300" : ""}>
                                             <strong className="text-slate-200">{wordCount}</strong> words · {inputVal.length.toLocaleString()} / 12,000 chars
                                         </span>
                                     ) : (
-                                        <span>Ctrl + Enter to send · Enter for new line</span>
+                                        <span id="voice-dictation-hint">
+                                            Ctrl + Enter to send · Voice transcribes into box without saving audio
+                                        </span>
                                     )}
                                 </div>
 
-                                <button
-                                    type="button"
-                                    onClick={handleUnifiedSubmit}
-                                    disabled={!canSubmitAnswer}
-                                    title={codingMode ? "Send explanation & code together (Ctrl+Enter)" : "Send Answer (Ctrl+Enter)"}
-                                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold shadow-md shadow-blue-600/25 transition-all disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                                >
-                                    <Send size={15} />
-                                    <span>{codingMode ? "Send Code & Explanation" : "Send Answer"}</span>
-                                </button>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    {(dictation.isCloudRecordingSupported || dictation.isBrowserSpeechSupported) && (
+                                        dictation.status === "recording" ? (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={dictation.cancelRecording}
+                                                    aria-label="Discard voice recording"
+                                                    title="Cancel & discard recording (uses 0 API quota)"
+                                                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-2 rounded-xl border border-white/15 bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+                                                >
+                                                    <X size={14} />
+                                                    <span>Cancel</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={dictation.stopRecording}
+                                                    aria-pressed={true}
+                                                    title="Stop early and transcribe into answer box"
+                                                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shadow-md shadow-rose-600/25 transition-colors cursor-pointer"
+                                                >
+                                                    <Square size={12} fill="currentColor" />
+                                                    <span>Stop &amp; Transcribe</span>
+                                                </button>
+                                            </>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={dictation.startRecording}
+                                                disabled={isInputUnavailable || dictation.status === "transcribing"}
+                                                aria-pressed={false}
+                                                title={
+                                                    dictation.engine === "browser"
+                                                        ? "Speak live into answer box (max 3 min/clip)"
+                                                        : "Speak your answer (up to 3 min/clip — stop anytime to edit before sending)"
+                                                }
+                                                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-200 text-xs font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                                            >
+                                                {dictation.status === "transcribing" ? (
+                                                    <>
+                                                        <Loader2 size={14} className="animate-spin" />
+                                                        <span>Transcribing...</span>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Mic size={14} />
+                                                        <span>Speak Answer</span>
+                                                    </>
+                                                )}
+                                            </button>
+                                        )
+                                    )}
+
+                                    <button
+                                        type="button"
+                                        onClick={handleUnifiedSubmit}
+                                        disabled={!canSubmitAnswer}
+                                        title={
+                                            dictation.status !== "idle"
+                                                ? "Finish or cancel recording before sending"
+                                                : codingMode
+                                                    ? "Send explanation & code together (Ctrl+Enter)"
+                                                    : "Send Answer (Ctrl+Enter)"
+                                        }
+                                        className="inline-flex items-center justify-center gap-2 min-h-[38px] px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold shadow-md shadow-blue-600/25 transition-all disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                                    >
+                                        <Send size={15} />
+                                        <span>{codingMode ? "Send Code & Explanation" : "Send Answer"}</span>
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>

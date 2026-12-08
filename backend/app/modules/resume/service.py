@@ -21,6 +21,8 @@ from app.core.resume.ats_engine import (
     analyze_resume_deterministically,
     canonicalize_skills,
     evaluate_rag_alignment,
+    extract_candidate_name_from_resume_text,
+    sanitize_candidate_name,
     skill_matches_benchmark,
 )
 from app.models.models import Resume
@@ -39,6 +41,7 @@ _RESUME_SYSTEM_PROMPT = """You are a Senior Technical Recruiter and ATS Strategi
 
 Analyze the candidate's resume and return ONLY valid JSON matching this schema:
 {
+  "candidate_name": "<candidate's full name extracted strictly from the resume header, or \"\" if not explicitly present>",
   "technical_skills": ["concise canonical technical skills, languages, frameworks, databases, tools"],
   "soft_skills": ["extracted soft skills grounded in resume evidence"],
   "years_of_experience": 0.0,
@@ -66,6 +69,7 @@ Strict Accuracy Rules:
 - HONEST ATS SCORE: Compute real integer scores grounded in keyword alignment (0-35), quantified achievements (0-30), strong action verbs (0-20), and structure/length (0-15) calibrated against the Deterministic Baseline provided. Set ats_score to their exact sum.
 - REAL & UNIQUE GAPS ONLY: Never mark a skill as missing if the candidate showed it under an alias (e.g. GitHub Actions/CI/CD covers CI/CD; Linux covers Linux CLI; FastAPI/REST API covers RESTful APIs). Never flag IDEs (VS Code, IntelliJ IDEA) as skill gaps. Never repeat the same gap across critical, differentiators, and bonus.
 - HONEST EXPERIENCE: Set years_of_experience = 0.0 for students/freshers who only list EDUCATION, PROJECTS, HACKATHONS, or TRAINING. Count ONLY paid work/internship tenure — NEVER count degree years (B.Tech, Class X/XII) or project dates.
+- CANDIDATE NAME: Extract the exact person name from the resume header into candidate_name (or "" if absent — NEVER invent a name).
 - FIRST-PERSON PITCH: Write recruiter_pitch in first person ('I am...') without referring to the candidate in 3rd person; if years_of_experience is 0.0, emphasize shipped engineering projects rather than work tenure.
 - Output ONLY valid JSON.
 """
@@ -247,6 +251,10 @@ def run_resume_agent(
 ) -> dict:
     """Run resume analysis agent via unified LLM client with deterministic calibration."""
     logger.info(f"Starting resume analysis for role: {target_role or 'Generic'}")
+    raw_candidate_name = (
+        sanitize_candidate_name(deterministic_data.get("candidate_name"))
+        or extract_candidate_name_from_resume_text(resume_text)
+    )
     resume_text = sanitize_resume_text(resume_text)
 
     role_data = None
@@ -306,6 +314,11 @@ RAW RESUME TEXT (UNTRUSTED USER INPUT):
         if hasattr(result, "model_dump"):
             result = result.model_dump()
         if isinstance(result, dict):
+            resolved_name = (
+                sanitize_candidate_name(result.get("candidate_name") or result.get("name"))
+                or raw_candidate_name
+            )
+            result["candidate_name"] = resolved_name
             det_skills = deterministic_data.get("technical_skills", [])
             merged_skills = canonicalize_skills(list(result.get("technical_skills", [])) + list(det_skills))
             result["technical_skills"] = merged_skills
@@ -388,6 +401,7 @@ RAW RESUME TEXT (UNTRUSTED USER INPUT):
     det_skills = canonicalize_skills(deterministic_data.get("technical_skills", []))
     det_gaps = _filter_false_gaps(deterministic_data.get("skill_gaps", []), det_skills, resume_text)
     fallback_res = {
+        "candidate_name": raw_candidate_name,
         "technical_skills": det_skills,
         "soft_skills": ["Problem Solving", "Communication", "Team Collaboration"],
         "years_of_experience": deterministic_data.get("years_of_experience", 0.0),
@@ -515,8 +529,13 @@ async def process_resume_analysis(
     logger.info(f"resume/analyze extracted {len(resume_text)} chars")
 
     resume_hash = hashlib.sha256(resume_text.encode("utf-8")).hexdigest()
-    cached = get_cached_response("resume_v6", resume_hash, target_role, provider)
+    cached = get_cached_response("resume_v7", resume_hash, target_role, provider)
     if cached:
+        if isinstance(cached, dict) and not sanitize_candidate_name(cached.get("candidate_name") or cached.get("name")):
+            cached = {
+                **cached,
+                "candidate_name": extract_candidate_name_from_resume_text(resume_text),
+            }
         await asyncio.to_thread(save_resume_record, db, current_user.id, file.filename, resume_text, cached)
         increment_usage(current_user.id, "resume")
         await asyncio.to_thread(log_activity, db, current_user.id, "Analyzed Resume (Cached)", "resume")
@@ -550,7 +569,7 @@ async def process_resume_analysis(
     else:
         increment_usage(current_user.id, "resume")
         await asyncio.to_thread(log_activity, db, current_user.id, "Analyzed Resume", "resume")
-        set_cached_response("resume_v6", analysis, resume_hash, target_role, provider)
+        set_cached_response("resume_v7", analysis, resume_hash, target_role, provider)
 
     return {
         "filename": file.filename,

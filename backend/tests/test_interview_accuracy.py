@@ -828,3 +828,66 @@ class TestInterviewWebSocketIntegration:
             assert resume["question_number"] == 3
             assert resume["requires_code"] is True
             assert resume["problem_card"]["title"] == "Design Token Bucket Limiter"
+
+    def test_load_initial_interview_data_prefers_resume_name_over_account_name(self, monkeypatch):
+        import uuid
+        from datetime import datetime, timedelta, timezone
+        from app.core import database
+        from app.core.interview.websocket_manager import load_initial_interview_data
+        from app.models.models import Resume, User
+
+        db = database.SessionLocal()
+        try:
+            uid = str(uuid.uuid4())
+            user = User(id=uid, email=f"anil-{uid[:8]}@example.com", name="Anil Pradhan", hashed_pw=None)
+            db.add(user)
+            db.commit()
+
+            # 1. No resume yet -> falls back to logged-in account name
+            _, _, _, name_no_resume, _, _ = load_initial_interview_data(
+                str(uuid.uuid4()), uid, "Anil Pradhan", "Software Engineer"
+            )
+            assert name_no_resume == "Anil Pradhan"
+
+            # 2. Legacy uploaded resume missing candidate_name in parsed_content -> extracts from raw_text
+            t0 = datetime.now(timezone.utc)
+            legacy_resume = Resume(
+                id=str(uuid.uuid4()),
+                user_id=uid,
+                filename="friend_legacy.pdf",
+                parsed_content={"technical_skills": ["Python", "FastAPI"], "years_of_experience": 0.0},
+                raw_text="Priya Nair\npriya@example.com\nProjects:\nBuilt REST APIs with FastAPI.",
+                uploaded_at=t0,
+            )
+            db.add(legacy_resume)
+            db.commit()
+
+            _, _, _, name_legacy, summary_legacy, _ = load_initial_interview_data(
+                str(uuid.uuid4()), uid, "Anil Pradhan", "Software Engineer"
+            )
+            assert name_legacy == "Priya Nair"
+            assert "Candidate Name: Priya Nair" in (summary_legacy or "")
+
+            # 3. Newer analyzed resume with explicit candidate_name in parsed_content -> uses parsed candidate_name
+            newer_resume = Resume(
+                id=str(uuid.uuid4()),
+                user_id=uid,
+                filename="rohit.pdf",
+                parsed_content={
+                    "candidate_name": "Rohit Sharma",
+                    "technical_skills": ["Java", "Spring Boot"],
+                    "years_of_experience": 1.0,
+                },
+                raw_text="Rohit Sharma\nJava Developer",
+                uploaded_at=t0 + timedelta(seconds=10),
+            )
+            db.add(newer_resume)
+            db.commit()
+
+            _, _, _, name_parsed, summary_parsed, _ = load_initial_interview_data(
+                str(uuid.uuid4()), uid, "Anil Pradhan", "Software Engineer"
+            )
+            assert name_parsed == "Rohit Sharma"
+            assert "Candidate Name: Rohit Sharma" in (summary_parsed or "")
+        finally:
+            db.close()

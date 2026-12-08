@@ -11,6 +11,7 @@ from app.core.resume.ats_engine import (
     analyze_resume_deterministically,
     canonicalize_skills,
     evaluate_rag_alignment,
+    extract_candidate_name_from_resume_text,
     extract_skills,
     skill_matches_benchmark,
 )
@@ -385,3 +386,43 @@ class TestBenchmarkRolesAndCrossDomainMatching:
         assert "Playwright" in qa_alignment["matched_gold_skills"]
         assert "Selenium" in qa_alignment["matched_gold_skills"]
         assert "Postman" in qa_alignment["matched_toolchain"]
+
+    def test_extracts_candidate_name_from_resume_header_and_service_fallback(self):
+        assert extract_candidate_name_from_resume_text(STUDENT_FRESHER_RESUME) == "Anil Pradhan"
+        assert (
+            extract_candidate_name_from_resume_text(
+                "ROHIT KUMAR VERMA | rohit@example.com | +91 9876543210\nSoftware Engineer"
+            )
+            == "Rohit Kumar Verma"
+        )
+        assert (
+            extract_candidate_name_from_resume_text(
+                "CURRICULUM VITAE\nSoftware Engineer\nPriya Nair\npriya@example.com"
+            )
+            == "Priya Nair"
+        )
+        assert extract_candidate_name_from_resume_text("Candidate Name: Sneha Patel\nPython, SQL") == "Sneha Patel"
+        assert extract_candidate_name_from_resume_text("Python React FastAPI Developer\nBuilt REST APIs") == ""
+
+        friend_resume = "Rohit Kumar\nBackend Developer\nrohit@example.com\nSkills: Python, FastAPI, PostgreSQL"
+        det = analyze_resume_deterministically(friend_resume, target_role="Backend Developer")
+        assert det["candidate_name"] == "Rohit Kumar"
+
+        with patch("app.core.llm_client.run_resume_analysis", return_value=None):
+            fallback_res = run_resume_agent(friend_resume, det, target_role="Backend Developer", provider="groq")
+        assert fallback_res["candidate_name"] == "Rohit Kumar"
+
+        llm_without_name = ResumeAnalysisModel(
+            candidate_name="",
+            technical_skills=["Python", "FastAPI", "PostgreSQL"],
+            soft_skills=["Communication"],
+            years_of_experience=0.0,
+            top_strengths=["FastAPI backend"],
+            skill_gaps=["Kubernetes"],
+            ats_score=74,
+            ats_score_breakdown={"keywords": 26, "achievements": 20, "action_verbs": 16, "formatting_and_length": 12},
+            recruiter_pitch="I am a backend developer building Python APIs.",
+        )
+        with patch("app.core.llm_client.run_resume_analysis", return_value=llm_without_name):
+            llm_res = run_resume_agent(friend_resume, det, target_role="Backend Developer", provider="groq")
+        assert llm_res["candidate_name"] == "Rohit Kumar"

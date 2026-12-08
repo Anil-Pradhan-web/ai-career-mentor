@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 # ── Resume Analysis ───────────────────────────────────────────────────────────
 class ResumeAnalysisModel(BaseModel):
+    candidate_name: Optional[str] = ""
     technical_skills: List[str]
     soft_skills: List[str]
     years_of_experience: float
@@ -23,6 +24,16 @@ class ResumeAnalysisModel(BaseModel):
     rag_benchmarks: Optional[Dict[str, Any]] = None
     prioritized_gaps: Dict[str, List[str]] = Field(default_factory=lambda: {"critical": [], "differentiators": [], "bonus": []})
     recruiter_pitch: Optional[str] = ""
+
+    @field_validator("candidate_name", mode="before")
+    @classmethod
+    def normalise_candidate_name(cls, v: Any) -> str:
+        if not v or not isinstance(v, str):
+            return ""
+        cleaned = " ".join(v.split()).strip(" .,-|")
+        if cleaned.lower() in ("candidate", "administrator", "admin", "user", "root", "none", "null", "n/a", "unknown"):
+            return ""
+        return cleaned[:80]
 
     @field_validator("prioritized_gaps", mode="before")
     @classmethod

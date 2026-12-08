@@ -5,12 +5,23 @@ Coordinates mock interview history queries, session details retrieval,
 deletion operations, and WebSocket streaming delegation.
 """
 from typing import Any, Dict, Optional
-from fastapi import HTTPException, WebSocket
+from fastapi import HTTPException, WebSocket, status
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
+from app.core.rate_limit import get_usage, increment_usage
+from app.core.voice.stt_engine import (
+    AudioTooLargeError,
+    InvalidAudioError,
+    STTUnavailableError,
+    UnsupportedAudioError,
+    transcribe_audio_bytes,
+)
 from app.models.models import InterviewSession
 from app.core.interview.session import extract_session_meta, visible_chat_history
 from app.core.interview.websocket_manager import handle_websocket_connection as _core_handle_websocket_connection
+
+DAILY_STT_CLIP_LIMIT = 60
 
 
 def get_interview_history(db: Session, user_id: Any) -> Dict[str, Any]:
@@ -116,9 +127,63 @@ async def handle_websocket_connection(
     )
 
 
+async def transcribe_interview_audio(
+    audio_bytes: bytes,
+    filename: Optional[str],
+    content_type: Optional[str],
+    user_id: Any,
+    role: Optional[str] = None,
+    company: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Validate daily STT budget, transcribe voice clip in-memory, and meter only spoken clips."""
+    uid = str(getattr(user_id, "id", user_id))
+    used_today = 0
+
+    if not settings.DEBUG:
+        used_today = get_usage(uid, "interview_stt")
+        if used_today >= DAILY_STT_CLIP_LIMIT:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Daily voice dictation limit reached ({DAILY_STT_CLIP_LIMIT} clips/day). "
+                    "Please type your answer or use browser live dictation."
+                ),
+            )
+
+    try:
+        result = await transcribe_audio_bytes(
+            audio_bytes=audio_bytes,
+            filename=filename,
+            content_type=content_type,
+            role=role,
+            company=company,
+        )
+    except AudioTooLargeError as exc:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(exc)) from exc
+    except UnsupportedAudioError as exc:
+        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)) from exc
+    except InvalidAudioError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except STTUnavailableError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+    if result.get("text"):
+        if not settings.DEBUG:
+            used_today = increment_usage(uid, "interview_stt")
+        remaining = DAILY_STT_CLIP_LIMIT if settings.DEBUG else max(0, DAILY_STT_CLIP_LIMIT - used_today)
+    else:
+        remaining = DAILY_STT_CLIP_LIMIT if settings.DEBUG else max(0, DAILY_STT_CLIP_LIMIT - used_today)
+
+    return {
+        **result,
+        "remaining_daily_clips": remaining,
+    }
+
+
 __all__ = [
     "get_interview_history",
     "get_interview_details",
     "delete_interview",
     "handle_websocket_connection",
+    "transcribe_interview_audio",
 ]

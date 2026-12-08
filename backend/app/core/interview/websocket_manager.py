@@ -119,6 +119,7 @@ def _serialize_session_meta(session_data: dict) -> dict[str, Any]:
     return {
         "role": session_data.get("role", "Software Engineer"),
         "company": session_data.get("company", "A top tech company"),
+        "candidate_name": session_data.get("candidate_name", ""),
         "role_level": "fresher",
         "mode": "full_mock",
         "q2_topic": session_data.get("q2_topic"),
@@ -281,10 +282,22 @@ def load_initial_interview_data(session_id: str, current_user_id: str, current_u
 
         candidate_name = current_user_name
         if latest_resume:
+            from app.core.resume.ats_engine import (
+                extract_candidate_name_from_resume_text,
+                sanitize_candidate_name,
+            )
+
+            resume_candidate_name = ""
             if latest_resume.parsed_content and isinstance(latest_resume.parsed_content, dict):
-                extracted_name = latest_resume.parsed_content.get("name") or latest_resume.parsed_content.get("candidate_name")
-                if extracted_name and isinstance(extracted_name, str) and len(extracted_name.strip()) > 1:
-                    candidate_name = extracted_name.strip()
+                raw_parsed_name = (
+                    latest_resume.parsed_content.get("candidate_name")
+                    or latest_resume.parsed_content.get("name")
+                )
+                resume_candidate_name = sanitize_candidate_name(raw_parsed_name)
+            if not resume_candidate_name and latest_resume.raw_text:
+                resume_candidate_name = extract_candidate_name_from_resume_text(latest_resume.raw_text)
+            if resume_candidate_name:
+                candidate_name = resume_candidate_name
 
         resume_summary = None
         if latest_resume:
@@ -729,6 +742,8 @@ async def handle_websocket_connection(
     if meta:
         role = sanitize_prompt_input(meta.get("role"), max_len=80, default=role)
         company = sanitize_prompt_input(meta.get("company"), max_len=80, default=company)
+        if meta.get("candidate_name"):
+            candidate_name = sanitize_prompt_input(meta.get("candidate_name"), max_len=60, default=candidate_name)
 
     topic_selection = select_session_topics(
         role=role,
@@ -782,6 +797,7 @@ async def handle_websocket_connection(
         "system_prompt": system_prompt,
         "role": role,
         "company": company,
+        "candidate_name": candidate_name,
         "q2_topic": q2_topic,
         "q3_archetype": q3_archetype,
         "avoid_q2": avoid_q2,

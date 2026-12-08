@@ -1,12 +1,16 @@
 """
 Interview API Router — WebSocket streaming endpoint and REST session management.
 """
-from fastapi import APIRouter, WebSocket, Depends, HTTPException, Query
+from typing import Optional
+from fastapi import APIRouter, WebSocket, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.limiter import limiter
+from app.core.voice.stt_engine import MAX_STT_AUDIO_BYTES
 from app.api.deps import get_current_user
 from app.modules.interview import service
+from app.modules.interview.schemas import InterviewTranscribeResponse
 
 router = APIRouter()
 
@@ -34,6 +38,37 @@ async def websocket_endpoint(
         token=token,
         provider=provider,
         tts_enabled=tts_enabled,
+    )
+
+
+@router.post("/transcribe", response_model=InterviewTranscribeResponse)
+@limiter.limit("20/minute")
+async def transcribe_interview_audio(
+    request: Request,
+    file: UploadFile = File(...),
+    role: Optional[str] = Form(None),
+    company: Optional[str] = Form(None),
+    current_user=Depends(get_current_user),
+):
+    """Transcribe a recorded interview answer clip using Groq Whisper Turbo with Gemini failover."""
+    try:
+        audio_bytes = await file.read(MAX_STT_AUDIO_BYTES + 1)
+    finally:
+        await file.close()
+
+    if len(audio_bytes) > MAX_STT_AUDIO_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Audio clip exceeds the 10 MB maximum upload size.",
+        )
+
+    return await service.transcribe_interview_audio(
+        audio_bytes=audio_bytes,
+        filename=file.filename,
+        content_type=file.content_type,
+        user_id=current_user.id,
+        role=role,
+        company=company,
     )
 
 
@@ -69,6 +104,7 @@ def delete_interview(
 __all__ = [
     "router",
     "websocket_endpoint",
+    "transcribe_interview_audio",
     "get_interview_history",
     "get_interview_details",
     "delete_interview",

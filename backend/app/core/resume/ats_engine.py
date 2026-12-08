@@ -1173,6 +1173,181 @@ def detect_skill_gaps(skills: list, role_data: Optional[dict] = None, resume_tex
 
     return gaps[:5]
 
+_CANDIDATE_NAME_PLACEHOLDERS = {
+    "candidate",
+    "administrator",
+    "admin",
+    "user",
+    "root",
+    "none",
+    "null",
+    "n/a",
+    "na",
+    "unknown",
+    "applicant",
+}
+
+_NON_NAME_HEADER_TOKENS = {
+    "resume",
+    "curriculum",
+    "vitae",
+    "cv",
+    "biodata",
+    "bio",
+    "profile",
+    "summary",
+    "objective",
+    "education",
+    "experience",
+    "work",
+    "employment",
+    "projects",
+    "project",
+    "skills",
+    "technical",
+    "achievements",
+    "certifications",
+    "training",
+    "contact",
+    "details",
+    "address",
+    "phone",
+    "email",
+    "mobile",
+    "github",
+    "linkedin",
+    "portfolio",
+    "website",
+    "engineer",
+    "developer",
+    "programmer",
+    "scientist",
+    "analyst",
+    "architect",
+    "manager",
+    "designer",
+    "consultant",
+    "specialist",
+    "intern",
+    "fresher",
+    "student",
+    "lead",
+    "senior",
+    "junior",
+    "software",
+    "backend",
+    "frontend",
+    "fullstack",
+    "full-stack",
+    "data",
+    "cloud",
+    "devops",
+    "ai",
+    "ml",
+    "cybersecurity",
+    "security",
+    "university",
+    "college",
+    "institute",
+    "school",
+    "technology",
+    "engineering",
+    "btech",
+    "mtech",
+    "bachelor",
+    "master",
+    "india",
+    "bangalore",
+    "bengaluru",
+    "hyderabad",
+    "pune",
+    "mumbai",
+    "delhi",
+    "noida",
+    "gurgaon",
+    "chennai",
+    "kolkata",
+    "bhubaneswar",
+    "odisha",
+    "built",
+    "engineered",
+    "developed",
+    "designed",
+    "implemented",
+    "automated",
+    "architected",
+    "managed",
+    "experienced",
+    "rest",
+    "api",
+    "apis",
+    "web",
+    "app",
+    "apps",
+    "system",
+    "systems",
+    "service",
+    "services",
+    "database",
+    "databases",
+    "stack",
+    "pipeline",
+    "pipelines",
+}
+
+
+def sanitize_candidate_name(name: Optional[str]) -> str:
+    """Validate and normalize a candidate name while rejecting placeholders and noisy tokens."""
+    if not name or not isinstance(name, str):
+        return ""
+    cleaned = re.sub(r"^(?:candidate\s*name|name)\s*[:\-]\s*", "", name.strip(), flags=re.IGNORECASE)
+    cleaned = " ".join(cleaned.replace("\x00", " ").split()).strip(" .,-|•·")
+    if not cleaned or len(cleaned) < 2 or len(cleaned) > 80:
+        return ""
+    low = cleaned.lower()
+    if low in _CANDIDATE_NAME_PLACEHOLDERS:
+        return ""
+    if any(tok in low for tok in ("@", "http", "www.", ".com", ".in", ".org")):
+        return ""
+    if re.search(r"\d", cleaned):
+        return ""
+    words = cleaned.split()
+    if len(words) > 4:
+        return ""
+    if any(w.strip(".").lower() in _NON_NAME_HEADER_TOKENS or w.lower() in SKILL_ALIASES for w in words):
+        return ""
+    if not cleaned.isupper() and any(re.fullmatch(r"[A-Z]{2,}s?", w) for w in words):
+        return ""
+    return cleaned.title() if cleaned.isupper() else cleaned
+
+
+def extract_candidate_name_from_resume_text(text: str) -> str:
+    """Extract the candidate's name from the top lines of plain resume text when reliably present."""
+    if not text or not isinstance(text, str):
+        return ""
+    head = text[:800].replace("\x00", " ").replace("\uf0b7", "\n")
+    raw_lines = [line.strip() for line in head.splitlines() if line.strip()][:8]
+    for line in raw_lines:
+        for segment in re.split(r"\s*[|•·]\s*|\s{3,}", line):
+            seg = segment.strip()
+            if not seg:
+                continue
+            has_label = bool(re.match(r"^(?:candidate\s*name|name)\s*[:\-]\s*", seg, re.IGNORECASE))
+            cand = sanitize_candidate_name(seg)
+            if not cand:
+                continue
+            words = cand.split()
+            if len(words) == 1 and not has_label:
+                continue
+            if all(
+                re.fullmatch(r"[A-Za-z][A-Za-z'.-]*", w)
+                and (w[0].isupper() or seg.isupper())
+                for w in words
+            ):
+                return cand
+    return ""
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Main ATS Pipeline
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1188,6 +1363,7 @@ def analyze_resume_deterministically(
     if is_garbage_text(text):
 
         return {
+            "candidate_name": "",
             "technical_skills": [],
             "soft_skills": [],
             "years_of_experience": 0.0,
@@ -1236,6 +1412,7 @@ def analyze_resume_deterministically(
     rag_benchmarks = evaluate_rag_alignment(skills, role_data, text) if (target_role and role_data) else None
 
     return {
+        "candidate_name": extract_candidate_name_from_resume_text(raw_text),
         "technical_skills": skills,
         "soft_skills": [],
         "years_of_experience": experience,
