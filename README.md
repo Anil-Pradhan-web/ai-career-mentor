@@ -2,27 +2,30 @@
 
 # AI Career Mentor
 
-**Production-grade AI career coaching platform with deterministic ATS grounding, live market intelligence, personalized 8-week roadmaps, LinkedIn optimization, and real-time 6-phase voice & coding mock interviews.**
+### End-to-End AI Career Operating System — Grounded ATS Auditing, Live Market Intelligence, Voice Mock Interviews & Coding Evaluation
+
+**Built for developers, graduates, and engineering cohorts who need calibrated hiring readiness—not generic LLM guesswork.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Anil-Pradhan-web/ai-career-mentor/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/Anil-Pradhan-web/ai-career-mentor/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/Pytest-201_Passing-10B981?style=for-the-badge&logo=pytest&logoColor=white)](./backend/tests)
 [![Live App](https://img.shields.io/badge/Live_App-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://ai-career-mentor-anil.vercel.app)
-[![API](https://img.shields.io/badge/Backend-FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://ai-career-mentor-anil.onrender.com/docs)
+[![API](https://img.shields.io/badge/OpenAPI-FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://ai-career-mentor-anil.onrender.com/docs)
 [![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)](./backend/requirements.txt)
 [![React](https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react&logoColor=black)](./frontend/package.json)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](./frontend/tsconfig.json)
 [![PostgreSQL](https://img.shields.io/badge/Neon-PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](./backend/alembic)
 [![Redis](https://img.shields.io/badge/Upstash-Redis-DC382D?style=for-the-badge&logo=redis&logoColor=white)](./backend/app/core/rate_limit.py)
+[![License](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](./LICENSE)
 
 <p>
-  <a href="https://ai-career-mentor-anil.vercel.app"><strong>Launch App</strong></a>
+  <a href="https://ai-career-mentor-anil.vercel.app"><strong>Launch Live SaaS</strong></a>
   &nbsp;&middot;&nbsp;
-  <a href="https://ai-career-mentor-anil.onrender.com/docs"><strong>OpenAPI / Swagger</strong></a>
+  <a href="#product-demo-76s-walkthrough"><strong>76s Product Demo</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://ai-career-mentor-anil.onrender.com/docs"><strong>Swagger API Docs</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="./docs/README.md"><strong>Documentation Hub</strong></a>
   &nbsp;&middot;&nbsp;
-  <a href="./docs/architecture.md"><strong>Architecture</strong></a>
-  &nbsp;&middot;&nbsp;
-  <a href="./docs/production-runbook.md"><strong>Production Runbook</strong></a>
+  <a href="./docs/architecture.md"><strong>System Architecture</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="./docs/decisions/001-multi-provider-llm-failover.md"><strong>ADRs</strong></a>
 </p>
@@ -31,88 +34,133 @@
 
 ---
 
-## Why AI Career Mentor?
+## Executive Summary
 
-Most AI career tools wrap a single prompt around an LLM, leading to hallucinated resume metrics, invented job market salaries, uncalibrated interview feedback, and single-provider outages. **AI Career Mentor** solves these at the architecture level:
+Most AI career assistants are thin wrappers over a single LLM prompt—inventing arbitrary resume scores, hallucinating regional salary ranges, losing context across interview turns, and failing completely under provider rate limits.
 
-> **1. Hybrid Deterministic Grounding**
-> Every AI score and claim is anchored in deterministic verification—Python ATS heuristics (`keywords`, `achievements`, `action_verbs`, `formatting_and_length`), live Tavily search regex extraction, verified learning URLs, and post-interview scorecard evidence reconciliation.
->
-> **2. Multi-Provider LPU Failover & Circuit Breaking**
-> Inference routes across a 3-model **Groq** pool (`openai/gpt-oss-120b` → `openai/gpt-oss-20b` → `qwen/qwen3.8-27b`) with automatic **Google Gemini** (`gemini-2.5-flash` → `gemini-2.5-flash-lite`) failover, persistent connection pooling, per-provider circuit breakers, and programmatic fallbacks on every endpoint.
->
-> **3. Real-Time Adaptive Mock Interview Arena**
-> A persistent WebSocket loop streams 8-word interviewer chunks alongside a private per-turn LLM judge (`evaluate_answer`), dynamic hints/follow-ups, an integrated **Monaco** coding round, non-blocking **Edge-TTS** voice synthesis (with **Groq Orpheus** fallback), and a 360° performance scorecard.
+**AI Career Mentor** delivers a complete, production-engineered SaaS workflow from one verified baseline: upload your resume once, benchmark exact skill gaps against live hiring demand, follow an interactive 8-week learning roadmap, polish recruiter-ready LinkedIn positioning, and practice adaptive **voice + Monaco live-coding** mock interviews scored turn-by-turn.
+
+| Platform Capability | Production Guarantee |
+| :--- | :--- |
+| **Inference Resilience** | 3-model **Groq LPU** pool (`openai/gpt-oss-120b` → `openai/gpt-oss-20b` → `qwen/qwen3.8-27b`) + automatic **Google Gemini** (`gemini-2.5-flash` → `gemini-2.5-flash-lite`) failover |
+| **Deterministic Grounding** | Python `100`-point ATS rubric validation (`35/30/20/15`), canonical skill aliases, live web regex checks & evidence-reconciled scorecards |
+| **Hands-Free Voice Arena** | Real-time voice-to-text via **Groq Whisper (`whisper-large-v3-turbo`)** + Gemini STT failover (`180s` recording cap, early stop, editable draft) & non-blocking TTS audio |
+| **Global Market Coverage** | `33` curated tech roles · `100` company hiring profiles · `21` locations · `8` currency regions (`INR`, `USD`, `GBP`, `EUR`, `AED`, `CAD`, `SGD`, `AUD`) |
+| **Unit Economics & Protection** | `Upstash Redis` `7`-day SHA-256 response cache, proxy-aware `SlowAPI` IP rate limiting, daily user quotas & automated cooldown gates |
+| **Release Quality** | `201` passing Pytest tests across unit, accuracy, voice STT & E2E suites + strict TypeScript + CI PostgreSQL migrations |
 
 ---
 
-## Platform Modules
+## Product Demo (76s Walkthrough)
 
-| Module | Endpoint(s) | Core Engineering Highlights |
+<!-- GitHub Free README video embedding (10 MB upload cap):
+  1. Edit this README directly on GitHub.com (pencil icon) or open any repo Issue comment box, drag & drop `demo-github-readme.mp4` (5.88 MB), copy the generated `https://github.com/user-attachments/assets/...` URL, and paste it on its own line below.
+  2. Use `demo-1080p-master.mp4` (29.51 MB) for Portfolio, LinkedIn, YouTube, or GitHub Releases (supports files up to 2 GB).
+-->
+
+> **Try Live Production App:** [ai-career-mentor-anil.vercel.app](https://ai-career-mentor-anil.vercel.app) &nbsp;&middot;&nbsp; **API Swagger:** [ai-career-mentor-anil.onrender.com/docs](https://ai-career-mentor-anil.onrender.com/docs)
+
+| Timestamp | Showcase Chapter | What You See |
 | :--- | :--- | :--- |
-| **Resume Analyzer & ATS** | `POST /resume/upload`<br>`POST /resume/analyze` | `pdfplumber` PDF validation (`<= 5 MB`, `%PDF-` magic header check), 100-point calibrated ATS rubric (`35/30/20/15`), canonical skill aliases, RAG role benchmarks, deduplicated `critical`/`differentiators`/`bonus` gaps, 7-day Redis cache. |
-| **8-Week Career Roadmap** | `POST /roadmap/generate`<br>`PUT /roadmap/{id}/toggle-week/{n}` | Experience & learning-style personalized 8-week curriculum covering every verified skill gap, enriched with verified YouTube, Article, GitHub, Official Docs & Practice links, plus interactive week tracking. |
-| **Market Intelligence** | `GET /market/trends`<br>`GET /market/config` | Live Tavily search + deep-scrape (`<= 3` short URLs), deterministic salary/company/skill grounding across `33` curated roles, `100` company profiles, and `21` locations across 8 currency regions (`INR`, `USD`, `GBP`, `EUR`, `AED`, `CAD`, `SGD`, `AUD`). |
-| **LinkedIn Optimizer** | `POST /linkedin/optimize` | Synthesizes saved Resume + Market Analysis + Target Role into `3` headlines, a 4-part Markdown About bio, ATS keywords, `3` cold outreach DM templates, and a project post draft (7-day hash-keyed cache). |
-| **Mock Interview Arena** | `WS /interview/ws/{session_id}`<br>`GET /interview/history` | Fresher-calibrated 6-phase loop (`Intro` → `Core CS` → `LeetCode Coding` → `Resume Project` → `Domain Design` → `Company Fit`), session resume, `tts_generation` barge-in audio cancellation, and quota charging only after `>= 2` evaluated turns. |
-| **Dashboard & Activity** | `GET /user/stats`<br>`GET /career/history` | Timezone-aware (`tz_offset`) daily streaks, weekly/monthly activity charts, live quota & 5-day gap-block countdowns, and saved analysis history. |
+| `0:00 – 0:10` | **Product Overview** | Hybrid deterministic grounding pitch & full production landing experience |
+| `0:10 – 0:24` | **Calibrated ATS Audit** | `100`-point rubric breakdown (`keywords`, `impact`, `verbs`, `format`), role benchmarks & gap priorities |
+| `0:24 – 0:36` | **Market Intel & 8-Week Roadmap** | Live compensation bands, top hiring demand & milestone curriculum with verified links |
+| `0:36 – 0:46` | **LinkedIn & Command Center** | Recruiter headlines, About bio, outreach DM templates, streaks & quota meters |
+| `0:46 – 0:56` | **Hands-Free Voice Arena** | Real-time mic dictation via Groq Whisper Turbo (`max 3m`, editable transcript before submit) |
+| `0:56 – 1:05` | **Monaco IDE & Scorecard** | Live Python coding challenge inside Monaco Editor alongside `360°` hiring scorecard |
+| `1:05 – 1:16` | **Production Stack CTA** | Groq LPU → Gemini failover, `201` Pytest verification & live launch link |
+
+---
+
+## Business Problem vs. Platform Solution
+
+| Candidate / SaaS Pain Point | Traditional AI Wrapper Failure | AI Career Mentor Architecture Solution |
+| :--- | :--- | :--- |
+| **Unpredictable ATS Scoring** | Generates random `70–85%` scores with generic platitudes | Deterministic Python scoring (`35` Keywords + `30` Impact + `20` Verbs + `15` Formatting = validated `0..100`), canonical skill aliases & `%PDF-` magic validation |
+| **Stale Salary & Hiring Advice** | Hallucinates outdated compensation or dead course links | Live **Tavily + DuckDuckGo** web grounding with deep-scrape URL extraction and verified documentation/YouTube/GitHub resources |
+| **Tedious Typing in Voice Prep** | Forces candidates to type long architectural explanations manually | Dual-engine **Voice Dictation (`POST /interview/transcribe` + Web Speech API fallback)** with clickable early-stop (`180s` cap) and inline editing before sending |
+| **Generic Account Greetings** | Greets anyone testing on a shared account by the account owner's name | **Resume-Grounded Identity Resolution** extracts the candidate's real name from uploaded resume metadata/text before greeting |
+| **Passive Chatbot Mock Interviews** | Ignores poor answers and jumps randomly without rubrics | **6-Phase Stateful WebSocket FSM** pairing real-time 8-word streaming with a private per-turn LLM evaluator (`evaluate_answer`), hints & evidence reconciliation |
+| **Quota Drain & API Downtime** | Fails completely during `429` bursts and burns repeat LLM spend | Per-provider circuit breakers + **Groq → Gemini** failover, `7-day` SHA-256 caching, proxy-aware `SlowAPI` limits & Upstash Redis quota gates |
+
+---
+
+## Core SaaS Product Suite
+
+| Product Module | Primary Business Outcome | Key Endpoints | Engineering Guarantees |
+| :--- | :--- | :--- | :--- |
+| **1. Resume Analyzer & ATS** | Surfaces exact missing skills & resume rewrites before applying | `POST /resume/upload`<br>`POST /resume/analyze` | `pdfplumber` parsing (`<= 5 MB`, `%PDF-` header check), calibrated `100`-pt rubric, `critical`/`differentiators`/`bonus` gap tiers, `7-day` Redis cache |
+| **2. 8-Week Career Roadmap** | Converts skill gaps into a week-by-week verifiable execution plan | `POST /roadmap/generate`<br>`PUT /roadmap/{id}/toggle-week/{n}` | Tailored by experience level & learning style across verified YouTube, official docs, articles, GitHub & practice tasks with milestone persistence |
+| **3. Live Market Intelligence** | Benchmarks compensation expectations & target company stacks | `GET /market/trends`<br>`GET /market/config` | Tavily web search + deep scrape across `33` roles, `100` companies, `21` cities & `8` currencies (`INR`, `USD`, `GBP`, `EUR`, `AED`, `CAD`, `SGD`, `AUD`) |
+| **4. LinkedIn Conversion Kit** | Turns resume & market signal into recruiter-discoverable copy | `POST /linkedin/optimize` | Synthesizes saved Resume + Market + Role into `3` headlines, a 4-part Markdown About bio, SEO keywords, `3` cold DM scripts & a showcase post |
+| **5. Voice & Code Interview Arena** | Simulates real FAANG/SaaS technical + coding loops interactively | `WS /interview/ws/{session_id}`<br>`POST /interview/transcribe`<br>`GET /interview/history` | 6 calibrated rounds (`Intro` → `Core CS` → `LeetCode + Monaco` → `Project Deep-Dive` → `LLD` → `Company Fit`), session resume, `tts_generation` barge-in, **Whisper STT** & `360°` scorecard |
+| **6. Command Center Analytics** | Keeps learners accountable across weekly momentum & quotas | `GET /user/stats`<br>`GET /career/history` | Timezone-aware (`tz_offset`) daily streaks, weekly/monthly activity charts, live quota countdowns & saved analysis history |
+
+---
+
+## SaaS Operating Model: Fair-Use Quotas, Cost Control & Security
+
+AI Career Mentor is built with explicit unit-economics and multi-layer abuse defense out of the box (`backend/app/core/limiter.py`, `backend/app/core/rate_limit.py`, `backend/app/core/config.py`, `backend/app/core/voice/stt_engine.py`):
 
 <details>
-<summary><strong>Deep Dive: ATS Rubric, Interview Phases & Built-in Quotas</strong></summary>
+<summary><strong>Inspect Production Quotas, STT Cost Caps & Security Guardrails</strong></summary>
 
-1. **ATS Rubric (`ResumeAnalysisModel` in `backend/app/models/validation.py`):**
-   * `keywords`: `0–35` · `achievements`: `0–30` · `action_verbs`: `0–20` · `formatting_and_length`: `0–15` (validator enforces exact sum `ats_score` in `0..100`).
-2. **6-Phase Interview Sequence (`backend/app/core/interview/prompts.py`):**
-   * **Q1:** Warm Introduction · **Q2:** Core CS Fundamentals (non-repeating history-aware topic) · **Q3:** LeetCode Easy/Easy-Medium Coding (`ProblemCard` + Monaco Editor) · **Q4:** Resume Project Deep-Dive · **Q5:** Role Domain & Lightweight LLD · **Q6:** Company Culture & Engineering Alignment.
-3. **Production Abuse Protection (`backend/app/core/limiter.py` & `rate_limit.py`):**
-   * SlowAPI proxy-aware IP caps (`10,000/day`, `1,000/hour`, `/auth/register` & `/auth/login` at `15/min`).
-   * Per-user Redis quotas: `1/day` on all 5 AI features plus a `5-day` gap block on `interview`, `roadmap`, and `resume`.
+1. **Layer 1 — Edge / IP Rate Limiting (`SlowAPI` + Reverse-Proxy Header Resolution):**
+   * Extracts real client IP safely across Cloudflare/Vercel/Render proxies (`cf-connecting-ip` → `x-forwarded-for` → `x-real-ip` → peer host).
+   * Global defaults (`prod`): `10,000/day` and `1,000/hour` per IP; `/auth/register` & `/auth/login` locked at `15/minute`; AI endpoints preset at `30/minute`; `/interview/transcribe` at `20/minute`.
+2. **Layer 2 — Per-User Fair-Use & Cooldown Locks (`Upstash Redis` with In-Memory Dev Fallback):**
+   * Core AI workflows (`resume`, `roadmap`, `market`, `linkedin`, `interview`): `1/day` per user by default, plus `5-day` gap blocks (`GAP_BLOCK_DAYS_* = 5`) on `interview`, `roadmap`, and `resume`.
+   * **Fair Metering:** Mock interviews charge daily quota only after at least `>= 2` candidate turns have been evaluated—abandoned connects never waste user credits.
+   * **Voice STT Protection:** `DAILY_STT_CLIP_LIMIT = 60` clips/day (`only metered when non-empty speech returns`), `MAX_STT_AUDIO_BYTES = 10 MB`, frontend `180s` recording ceiling (`warning at 150s`), `asyncio.Semaphore(4)` concurrency cap, disguised-file rejection (`%PDF-`, `<!doctype`, `MZ`, JSON), and Whisper silence-hallucination suppression (`clean_transcript_text`).
+3. **Layer 3 — Spend Reduction & Auth Isolation:**
+   * `7-day` deterministic SHA-256 caching avoids re-paying LLM tokens for identical Resume/Market/LinkedIn payloads.
+   * `HS256` JWT access/refresh tokens + Google OAuth verification + strict non-wildcard `CORS_ORIGINS` validation in production (`APP_ENV=production` rejects default secrets and SQLite).
 
 </details>
 
 ---
 
-## Production Architecture & Infrastructure
+## Production System Architecture
 
 ```mermaid
 flowchart LR
-    Client["Browser Client\nReact 18 · Monaco · Web Speech API"]
-    Vercel["Vercel Edge CDN\nStatic SPA + Security Headers"]
+    Client["Browser Client\nReact 18 · Monaco · MediaRecorder · Web Speech"]
+    Vercel["Vercel Edge CDN\nStatic SPA + Strict Headers"]
     Render["Render Web Service\nFastAPI · Uvicorn · WebSockets"]
-    Groq["Groq LPU Inference\ngpt-oss-120b → 20b → qwen3.8-27b"]
-    Gemini["Google Gemini Failover\ngemini-2.5-flash → flash-lite"]
-    Neon["Neon PostgreSQL\nSQLAlchemy 2.0 + Alembic"]
-    Upstash["Upstash Redis\nSlowAPI + Feature Quotas + 7d Cache"]
-    Tavily["Tavily + DuckDuckGo\nLive Search & Resource Checks"]
+    Groq["Groq LPU & Whisper\ngpt-oss-120b → 20b → qwen3.8-27b\nwhisper-large-v3-turbo (STT)"]
+    Gemini["Google Gemini Failover\ngemini-2.5-flash → flash-lite\nAudio STT + gemini-embedding-001"]
+    Neon["Neon PostgreSQL\nSQLAlchemy 2.0 + 6 Alembic Migrations"]
+    Upstash["Upstash Redis\nSlowAPI + Fair-Use Quotas + 7d SHA-256 Cache"]
+    Tavily["Tavily + DuckDuckGo\nLive Search & Resource Grounding"]
     TTS["Microsoft Edge-TTS\nGroq Orpheus WAV Fallback"]
 
     Client -->|"HTTPS"| Vercel
-    Client -->|"REST (JWT) & WSS (Subprotocol)"| Render
-    Render -->|"Primary LLM"| Groq
+    Client -->|"REST (JWT) / WSS / Multipart Audio"| Render
+    Render -->|"Primary LLM & STT"| Groq
     Render -->|"429 / Error Failover"| Gemini
-    Render -->|"ORM Queries"| Neon
-    Render -->|"Rate Limits & Cache"| Upstash
-    Render -->|"Search & Link Verification"| Tavily
-    Render -->|"Sentence Audio Stream"| TTS
+    Render -->|"Relational State"| Neon
+    Render -->|"Quotas, Cooldowns & Cache"| Upstash
+    Render -->|"Web Grounding"| Tavily
+    Render -->|"Sentence Voice Stream"| TTS
 ```
 
-| Layer | Technology / Service | Production Role |
+| Layer | Production Stack | Architecture Role |
 | :--- | :--- | :--- |
-| **Frontend** | React 18, TypeScript 5, Vite 5.4, Tailwind CSS 3.4, React Router 7.18 | SPA hosted on Vercel ([`frontend/vercel.json`](./frontend/vercel.json)) with SPA history rewrites & strict headers |
-| **Backend** | Python 3.13, FastAPI, Uvicorn, Pydantic v2 | Vertical-slice REST + async WebSocket API hosted on Render |
-| **Database** | Neon PostgreSQL + SQLAlchemy 2.0 + Alembic | 6-migration relational store (`users`, `resumes`, `career_roadmaps`, `market_analyses`, `interview_sessions`, `activity_logs`, `career_analyses`, `daily_analytics`) |
-| **Cache & Quotas** | Upstash Redis + SlowAPI | Distributed IP/user rate limits, 5-day cooldown locks, and 7-day SHA-256 response cache (in-memory fallback in dev/test) |
-| **CI/CD & Keep-Alive** | GitHub Actions + Dependabot + cron-job.org | 3-job parallel CI (`pytest`, live `postgres:16` Alembic check, Vite build + prod `npm audit`) & 10-min `/ping` keep-alive |
+| **Frontend** | React `18`, TypeScript `5`, Vite `5.4`, Tailwind CSS `3.4`, React Router `7.18` | Deployed on Vercel ([`vercel.json`](./frontend/vercel.json)) with SPA history rewrites, Monaco IDE, and dual cloud/browser voice dictation |
+| **Backend** | Python `3.13`, FastAPI, Uvicorn, Pydantic v2, `httpx`, `pdfplumber` | Vertical-slice modular monolith (`auth`, `resume`, `roadmap`, `market`, `linkedin`, `interview`, `career`, `user`) deployed on Render |
+| **Database** | Neon PostgreSQL + SQLAlchemy `2.0` + Alembic (`6` migrations) | Stores users, resumes, roadmaps, market runs, interview transcripts/scorecards, activity logs, and analytics |
+| **Cache & Quotas** | Upstash Redis + `SlowAPI` | Distributed IP limits, per-user cooldown locks, daily STT counters, and `7-day` SHA-256 deduplication |
+| **CI/CD & Ops** | GitHub Actions ([`ci.yml`](./.github/workflows/ci.yml)) + Dependabot + `cron-job.org` | Parallel CI (`201` Pytest suite, live `postgres:16` `alembic upgrade head`, Vite prod build & `npm audit`) + `/ping` keep-alive |
 
 ---
 
-## 5-Minute Quick Start
+## Local Development Quick Start
 
 ### Prerequisites
-* **Python 3.13+** and **Node.js 22+** (LTS)
-* At least one LLM API key (`GROQ_API_KEY` or `GOOGLE_API_KEY`) for non-CI server startup (`backend/app/main.py` allows no keys only when `CI=true`, `TESTING=true`, or `BYPASS_KEY_CHECK=true`).
+* **Python `3.13+`** and **Node.js `22+`** (LTS)
+* At least one LLM API key (`GROQ_API_KEY` or `GOOGLE_API_KEY`; non-CI API startup checks keys unless `CI=true`, `TESTING=true`, or `BYPASS_KEY_CHECK=true`).
 
-### 1. Backend API
+### 1. Start the Backend API
 
 ```bash
 cd backend
@@ -127,7 +175,7 @@ alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
-### 2. Frontend SPA
+### 2. Start the Frontend SPA
 
 ```bash
 cd frontend
@@ -136,17 +184,13 @@ cp .env.example .env
 npm run dev
 ```
 
-* **Frontend:** `http://localhost:3000`
-* **Backend Swagger UI:** `http://localhost:8000/docs`
-* **Windows One-Click Launcher:** Run [`start.bat`](./start.bat) to start both FastAPI (`8000`) and Vite (`3000`).
+* **App UI:** `http://localhost:3000` &nbsp;|&nbsp; **Swagger UI:** `http://localhost:8000/docs`
+* **Windows One-Click Launcher:** Run [`start.bat`](./start.bat) to start FastAPI (`8000`) and Vite (`3000`) together.
 
-### 3. Smoke Check & Test Suite
+### 3. Verify Health & Run Test Suite
 
 ```bash
-# Verify API health
 curl -s http://localhost:8000/health
-
-# Run complete backend test suite (193 tests across unit, accuracy & E2E)
 cd backend && pytest -q
 ```
 
@@ -154,15 +198,15 @@ cd backend && pytest -q
 
 ## Command Reference
 
-| Scope | Command | Description |
+| Scope | Command | Purpose |
 | :--- | :--- | :--- |
-| **Backend** | `uvicorn app.main:app --reload --port 8000` | Start FastAPI dev server (`backend/`) |
-| **Backend** | `alembic upgrade head` | Apply database migrations (`backend/`) |
-| **Backend** | `pytest -q` | Execute all `193` backend unit, accuracy & Tier 1–4 E2E tests |
-| **Frontend** | `npm run dev` | Start Vite dev server on port `3000` (`frontend/`) |
-| **Frontend** | `npm run lint` | Run strict TypeScript check (`tsc --noEmit`) |
-| **Frontend** | `npm run build` | Compile TypeScript & bundle production assets into `frontend/dist/` |
-| **Frontend** | `npm audit --omit=dev --audit-level=high` | Verify production dependencies have zero High/Critical advisories |
+| **Backend** | `uvicorn app.main:app --reload --port 8000` | Launch FastAPI API & WebSocket server (`backend/`) |
+| **Backend** | `alembic upgrade head` | Apply PostgreSQL / SQLite schema migrations (`backend/`) |
+| **Backend** | `pytest -q` | Run all `201` backend unit, accuracy, voice STT & Tier 1–4 E2E tests (`backend/`) |
+| **Frontend** | `npm run dev` | Start Vite dev server on `localhost:3000` (`frontend/`) |
+| **Frontend** | `npm run lint` | Run strict TypeScript check (`tsc --noEmit` in `frontend/`) |
+| **Frontend** | `npm run build` | Build production assets into `frontend/dist/` (`frontend/`) |
+| **Frontend** | `npm audit --omit=dev --audit-level=high` | Check production dependencies for High/Critical vulnerabilities (`frontend/`) |
 
 ---
 
@@ -170,16 +214,16 @@ cd backend && pytest -q
 
 | Document | Audience | What You'll Find |
 | :--- | :--- | :--- |
-| **[Documentation Hub](./docs/README.md)** | All Roles | Guided reading paths by role and complete documentation map |
-| **[Architecture Overview](./docs/architecture.md)** | Engineers | Directory map, multi-provider circuit breaker state machine, interview sequence diagram, DB ER diagram |
-| **[API & WebSocket Reference](./docs/api-reference.md)** | Frontend / API | Complete REST & `WS /interview/ws/{session_id}` contracts, auth, payloads, and `429` limits |
-| **[Deployment & CI/CD](./docs/deployment-and-ci.md)** | DevOps / Release | Vercel, Render, Neon, Upstash provisioning, env var matrix, Alembic migrations, GitHub Actions & Rulesets |
-| **[Production Runbook](./docs/production-runbook.md)** | SRE / On-Call | Health smoke checks, rollback steps, incident triage playbooks (`503`, `429` TPM bursts, TTS fallback, DB drift) |
-| **[Security & Quota Model](./docs/security-and-quotas.md)** | Security / Capacity | Trust boundaries, input sanitization, JWT/CORS guards, rate-limiting layers, and Groq Free Tier token budgets |
-| **[Architecture Decisions (ADRs)](./docs/decisions/001-multi-provider-llm-failover.md)** | Reviewers | `ADR-001` through `ADR-004` documenting trade-offs and rejected alternatives |
+| **[Documentation Hub](./docs/README.md)** | All Roles | Role-based onboarding paths & full documentation directory |
+| **[Architecture Overview](./docs/architecture.md)** | Engineers | Vertical-slice map, circuit breaker state machine, WebSocket FSM sequence & DB ER diagram |
+| **[API & WebSocket Reference](./docs/api-reference.md)** | Frontend / API | Complete REST & `WS /interview/ws/{session_id}` contracts, auth, schemas & `429` responses |
+| **[Deployment & CI/CD](./docs/deployment-and-ci.md)** | DevOps / Release | Vercel, Render, Neon, Upstash setup, env var matrix, Alembic guide & GitHub Actions |
+| **[Production Runbook](./docs/production-runbook.md)** | SRE / On-Call | Smoke checks, rollback procedures & live incident triage (`503`, `429` bursts, TTS/STT failover) |
+| **[Security & Quota Model](./docs/security-and-quotas.md)** | Security / Capacity | Trust boundaries, input sanitization, JWT/CORS guards, rate-limiting layers & token capacity math |
+| **[Architecture Decisions (ADRs)](./docs/decisions/001-multi-provider-llm-failover.md)** | Reviewers | `ADR-001` through `ADR-004` capturing technical decisions, alternatives & consequences |
 
 ---
 
 <div align="center">
-  <sub>Built & maintained by <a href="https://github.com/Anil-Pradhan-web">Anil Pradhan</a> · <a href="./LICENSE">MIT License</a></sub>
+  <sub>Built &amp; maintained by <a href="https://github.com/Anil-Pradhan-web">Anil Pradhan</a> &middot; <a href="./LICENSE">MIT License</a></sub>
 </div>
