@@ -53,10 +53,13 @@ Most AI career assistants are thin wrappers over a single LLM prompt—inventing
 
 ## Product Demo (76s Walkthrough)
 
-<!-- GitHub Free README video embedding (10 MB upload cap):
-  1. Edit this README directly on GitHub.com (pencil icon) or open any repo Issue comment box, drag & drop `demo-github-readme.mp4` (5.88 MB), copy the generated `https://github.com/user-attachments/assets/...` URL, and paste it on its own line below.
-  2. Use `demo-1080p-master.mp4` (29.51 MB) for Portfolio, LinkedIn, YouTube, or GitHub Releases (supports files up to 2 GB).
--->
+
+
+https://github.com/user-attachments/assets/e9550f19-c7a6-43ed-9a7d-b0072e11d61e
+
+
+
+
 
 > **Try Live Production App:** [ai-career-mentor-anil.vercel.app](https://ai-career-mentor-anil.vercel.app) &nbsp;&middot;&nbsp; **API Swagger:** [ai-career-mentor-anil.onrender.com/docs](https://ai-career-mentor-anil.onrender.com/docs)
 
