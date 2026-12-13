@@ -15,6 +15,17 @@ _ROLEPLAY_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _META_PREFIX_RE = re.compile(r"^\s*(?:Interviewer|Question\s*\d+|Phase\s*\d+|Step\s*\d+)\s*:\s*", re.IGNORECASE)
+_PREMATURE_GOODBYE_RE = re.compile(
+    r"\b(we['’]?ll be in touch|we will be in touch|that concludes|this concludes|interview is (?:now )?complete|"
+    r"have a (?:great|wonderful|good) day|compiling your (?:360[- ]degree )?(?:performance )?scorecard)\b",
+    re.IGNORECASE,
+)
+_HYPOTHETICAL_DESIGN_RE = re.compile(
+    r"\b(imagine\s+you\s+(?:need|have|were)\s+to\s+design|imagine\s+designing|"
+    r"suppose\s+you\s+(?:need|were|are)\s+(?:building|designing|tasked)|"
+    r"design\s+a\s+(?:new|brand[- ]new|hypothetical))\b",
+    re.IGNORECASE,
+)
 
 
 def strip_markdown(text: str) -> str:
@@ -52,8 +63,34 @@ def contains_roleplay(text: str) -> bool:
     return bool(_ROLEPLAY_PATTERN.search(text))
 
 
-def validate_clean_spoken_turn(text: str, max_words: int = 220) -> tuple[bool, list[str]]:
-    """Validate spoken interviewer turn for formatting cleanliness and length."""
+def looks_like_premature_goodbye(text: str) -> bool:
+    """Detect closing sign-offs or scorecard handoffs emitted during active Q1-Q6 turns."""
+    if not text or not text.strip():
+        return False
+    normalized = text.strip()
+    if _PREMATURE_GOODBYE_RE.search(normalized) and count_questions(normalized) == 0:
+        return True
+    if re.search(r"\bwe['’]?ll be in touch\b", normalized, re.IGNORECASE):
+        return True
+    return False
+
+
+def looks_like_hypothetical_design(text: str) -> bool:
+    """Detect prompts framing an existing resume project as a hypothetical new design exercise."""
+    if not text or not text.strip():
+        return False
+    return bool(_HYPOTHETICAL_DESIGN_RE.search(text.strip()))
+
+
+def validate_clean_spoken_turn(
+    text: str,
+    max_words: int = 220,
+    *,
+    require_question: bool = False,
+    forbid_question: bool = False,
+    forbid_hypothetical: bool = False,
+) -> tuple[bool, list[str]]:
+    """Validate spoken interviewer turn for formatting cleanliness, length, and turn intent."""
     reasons: list[str] = []
     if not text or not text.strip():
         return False, ["empty response"]
@@ -64,8 +101,18 @@ def validate_clean_spoken_turn(text: str, max_words: int = 220) -> tuple[bool, l
         reasons.append("emoji detected")
     if contains_roleplay(text):
         reasons.append("role-play detected")
-    if count_questions(text) > 2:
-        reasons.append(f"multiple questions ({count_questions(text)})")
+    q_count = count_questions(text)
+    if forbid_question and q_count > 0:
+        reasons.append(f"question not allowed in concluding turn ({q_count})")
+    elif require_question:
+        if looks_like_premature_goodbye(text):
+            reasons.append("premature goodbye on active turn")
+        elif q_count == 0:
+            reasons.append("missing closing question on active turn")
+    if forbid_hypothetical and looks_like_hypothetical_design(text):
+        reasons.append("hypothetical design phrasing on built-project turn")
+    if q_count > 2:
+        reasons.append(f"multiple questions ({q_count})")
     if len(text.split()) > max_words:
         reasons.append(f"too long ({len(text.split())} words > {max_words})")
     return len(reasons) == 0, reasons

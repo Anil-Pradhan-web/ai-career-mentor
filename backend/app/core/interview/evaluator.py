@@ -67,12 +67,20 @@ def _build_evaluator_user_prompt(
     context_block = f"Candidate profile so far:\n{candidate_context}\n\n" if candidate_context else ""
     safe_q = (question or "")[:1000]
     safe_a = (answer or "")[:6000]
+    phase_rule = (
+        "PHASE 1 RULE: Keep Phase 1 strictly as an intro warm-up — for any clear intro covering education and skills, "
+        'prefer next_action="advance" so resume project architecture waits for Phase 4. Only use "hint" if shallow/incomplete; '
+        "never ask deep project architecture follow-ups during Phase 1.\n\n"
+        if phase == 1
+        else ""
+    )
     return (
         f"{context_block}"
         f"Phase: {phase}\n"
         f"Experience level: {experience_level}\n\n"
         f"QUESTION ASKED:\n{safe_q}\n\n"
         f"CANDIDATE ANSWER:\n{safe_a}\n\n"
+        f"{phase_rule}"
         "Evaluate this single answer and return ONLY the compact JSON object."
     )
 

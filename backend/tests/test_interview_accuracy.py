@@ -13,7 +13,7 @@ from app.core.interview.constants import (
     INTERVIEW_MODES,
     get_role_category,
 )
-from app.core.interview.evaluator import _rule_based_evaluation
+from app.core.interview.evaluator import _build_evaluator_user_prompt, _rule_based_evaluation
 from app.core.interview.feedback import (
     build_structured_feedback_prompt,
     combine_final_score,
@@ -22,7 +22,12 @@ from app.core.interview.feedback import (
     render_feedback_markdown,
     verdict_from_score,
 )
-from app.core.interview.guardrails import strip_markdown
+from app.core.interview.guardrails import (
+    looks_like_hypothetical_design,
+    looks_like_premature_goodbye,
+    strip_markdown,
+    validate_clean_spoken_turn,
+)
 from app.core.interview.llm import (
     _extra_body_for_model,
     _get_openai_client,
@@ -31,7 +36,9 @@ from app.core.interview.llm import (
 )
 from app.core.interview.memory import reset_profile, update_candidate_profile
 from app.core.interview.prompts import (
+    _build_interview_system_prompt,
     build_challenge_brief_prompt,
+    build_conclusion_prompt,
     get_company_domain_context,
     get_interview_phase_spec,
     select_session_topics,
@@ -361,7 +368,16 @@ class _FakeOpenAIClient:
 
 
 class TestInterviewWebSocketIntegration:
-    def _setup_ws_env(self, monkeypatch, tts_calls=None, tts_delay=0.0, eval_response_fn=None, feedback_response_fn=None):
+    def _setup_ws_env(
+        self,
+        monkeypatch,
+        tts_calls=None,
+        tts_delay=0.0,
+        eval_response_fn=None,
+        feedback_response_fn=None,
+        stream_override_fn=None,
+        stream_calls=None,
+    ):
         import asyncio
         import json as _json
         from app.core import rate_limit
@@ -375,6 +391,12 @@ class TestInterviewWebSocketIntegration:
         turn_counter = {"q": 0}
 
         def stream_parts_fn(kwargs):
+            if stream_calls is not None:
+                stream_calls.append(kwargs)
+            if stream_override_fn is not None:
+                override = stream_override_fn(kwargs)
+                if override is not None:
+                    return override
             sys_msg = kwargs["messages"][0]["content"]
             if "FINAL WRAP-UP" in sys_msg:
                 return ["Thank you for your time today. ", "Assembling your scorecard now."]
@@ -891,3 +913,241 @@ class TestInterviewWebSocketIntegration:
             assert "Candidate Name: Rohit Sharma" in (summary_parsed or "")
         finally:
             db.close()
+
+    def test_prompts_enforce_phase_boundaries_and_conclusion_prompt(self):
+        sys_prompt = _build_interview_system_prompt(
+            role="Software Engineer",
+            company="Dell Technologies",
+            resume_summary="Built AI Career Mentor with FastAPI and Redis.",
+            candidate_name="Anil",
+        )
+        assert "NEVER skip ahead" in sys_prompt or "strictly stay" in sys_prompt.lower()
+
+        q1 = get_interview_phase_spec(1, 6, role="Software Engineer", company="Dell Technologies")
+        q4 = get_interview_phase_spec(4, 6, role="Software Engineer", company="Dell Technologies")
+        q5 = get_interview_phase_spec(5, 6, role="Software Engineer", company="Dell Technologies")
+        q6 = get_interview_phase_spec(6, 6, role="Software Engineer", company="Dell Technologies")
+
+        assert "do not" in q1["concept_guidance"].lower() or "intro" in q1["concept_guidance"].lower()
+        assert "already built" in q4["concept_guidance"].lower() or "existing" in q4["concept_guidance"].lower()
+        assert "do not" in q4["concept_guidance"].lower() or "never" in q4["concept_guidance"].lower()
+        assert ("do not" in q5["concept_guidance"].lower() or "never" in q5["concept_guidance"].lower()) and "culture" in q5["concept_guidance"].lower()
+        assert "do not say goodbye" in q6["concept_guidance"].lower() or "never conclude" in q6["concept_guidance"].lower()
+
+        conclude = build_conclusion_prompt(candidate_name="Anil", company="Dell Technologies", role="Software Engineer")
+        assert "FINAL WRAP-UP" in conclude
+        assert "EXACTLY ONE QUESTION PER TURN" not in conclude
+        assert "SESSION FORMAT:" not in conclude
+        assert "do not ask" in conclude.lower()
+
+    def test_guardrails_catch_premature_goodbye_and_concluding_question(self):
+        assert looks_like_premature_goodbye("Thank you, we'll be in touch soon. Have a great day!") is True
+        assert looks_like_premature_goodbye("What matters most when designing resilient storage APIs?") is False
+
+        ok_goodbye, reasons = validate_clean_spoken_turn(
+            "Thank you, Anil. We'll be in touch soon. Have a great day!",
+            require_question=True,
+        )
+        assert ok_goodbye is False
+        assert any("goodbye" in r.lower() or "question" in r.lower() for r in reasons)
+
+        ok_conclude, c_reasons = validate_clean_spoken_turn(
+            "Thanks for sharing! Could you explain how your database index works?",
+            forbid_question=True,
+        )
+        assert ok_conclude is False
+        assert any("question" in r.lower() for r in c_reasons)
+
+    def test_ws_conclude_early_and_6phase_guards(self, monkeypatch):
+        import uuid
+        from fastapi.testclient import TestClient
+        from app.main import app
+
+        stream_calls: list[dict] = []
+
+        def custom_stream(kwargs):
+            sys_msg = kwargs["messages"][0]["content"]
+            if "FINAL WRAP-UP" in sys_msg:
+                return ["Thanks for wrapping up today. ", "Could you tell me about B-Trees?"]
+            if "NEXT INTERVIEW TURN (6 of 6" in sys_msg:
+                return ["Thank you, I appreciate your thoughtful approach. We'll be in touch soon. Have a great day!"]
+            return None
+
+        self._setup_ws_env(monkeypatch, stream_override_fn=custom_stream, stream_calls=stream_calls)
+        client = TestClient(app)
+        access_token, _ = self._register_user(client)
+
+        # Case A: Candidate ends early right after Q2 question arrives -> no unanswered assistant LLM turn, no '?'
+        sid_early = str(uuid.uuid4())
+        with client.websocket_connect(
+            f"/interview/ws/{sid_early}?company=Meta&role=Software%20Engineer&tts_enabled=false",
+            subprotocols=["access_token", access_token],
+        ) as ws:
+            _ = ws.receive_json()
+            while True:
+                m = ws.receive_json()
+                if m.get("type") == "question" and m["question_number"] == 1:
+                    break
+            ws.send_text("I am a final year CS student specializing in Python backend systems and FastAPI.")
+            while True:
+                m = ws.receive_json()
+                if m.get("type") == "question" and m["question_number"] == 2:
+                    break
+
+            calls_before_conclude = len(stream_calls)
+            ws.send_json({"action": "conclude_early"})
+            concluding_msg = None
+            while True:
+                m = ws.receive_json()
+                if m.get("type") == "concluding":
+                    concluding_msg = m
+                if m.get("role") == "system" and m.get("content") == "Interview Completed.":
+                    break
+
+        assert concluding_msg is not None
+        assert "?" not in concluding_msg["content"]
+        assert "scorecard" in concluding_msg["content"].lower() or "thank" in concluding_msg["content"].lower()
+        assert len(stream_calls) == calls_before_conclude  # Zero risky LLM call on empty conclude_early
+
+        # Case B: Full 6-phase session verifies Q4 doesn't steer into company design, Q6 blocks goodbye, and conclusion has no '?'
+        stream_calls.clear()
+        sid_full = str(uuid.uuid4())
+        with client.websocket_connect(
+            f"/interview/ws/{sid_full}?company=Dell%20Technologies&role=Software%20Engineer&tts_enabled=false",
+            subprotocols=["access_token", access_token],
+        ) as ws:
+            _ = ws.receive_json()
+            while True:
+                m = ws.receive_json()
+                if m.get("type") == "question":
+                    assert m["question_number"] == 1
+                    break
+
+            for expected_q in (2, 3, 4, 5, 6):
+                answer_payload = (
+                    "def allow(user_id):\n    return True\n# O(1) time token bucket refill and check"
+                    if expected_q == 4
+                    else f"Structured engineering answer for round {expected_q - 1} covering design and complexity."
+                )
+                ws.send_text(answer_payload)
+                while True:
+                    m = ws.receive_json()
+                    if m.get("type") == "question":
+                        assert m["question_number"] == expected_q
+                        if expected_q == 6:
+                            # Premature goodbye from LLM must be replaced with an actual closing question ending in '?'
+                            assert looks_like_premature_goodbye(m["content"]) is False
+                            assert "?" in m["content"]
+                        break
+
+            # Answer Q6 -> Final wrap-up uses clean conclusion prompt with trailing user turn and emits no '?'
+            ws.send_text("I focus on automated tests, input validation, and structured monitoring alerts for reliability.")
+            concluding_full = None
+            while True:
+                m = ws.receive_json()
+                if m.get("type") == "concluding":
+                    concluding_full = m
+                if m.get("role") == "system" and m.get("content") == "Interview Completed.":
+                    break
+
+        assert concluding_full is not None
+        assert "?" not in concluding_full["content"]
+
+        q4_call = next(c for c in stream_calls if "4 of 6" in c["messages"][0]["content"])
+        assert "COMPANY CONTEXT (Dell Technologies):" not in q4_call["messages"][0]["content"]
+
+        conclude_call = next(c for c in stream_calls if "FINAL WRAP-UP" in c["messages"][0]["content"])
+        assert "EXACTLY ONE QUESTION PER TURN" not in conclude_call["messages"][0]["content"]
+        assert conclude_call["messages"][-1]["role"] == "user"
+
+    def test_prompts_and_evaluator_enforce_q4_built_project_and_q5_lld(self):
+        p1_eval = _build_evaluator_user_prompt(
+            phase=1,
+            question="Introduce yourself",
+            answer="I am Anil, 3rd year CS student who built AI Career Mentor.",
+            experience_level="fresher",
+        )
+        assert "advance" in p1_eval.lower()
+        assert "phase 4" in p1_eval.lower() or "project" in p1_eval.lower()
+
+        q4 = get_interview_phase_spec(4, 6, role="Software Engineer", company="Dell Technologies")
+        q5 = get_interview_phase_spec(5, 6, role="Software Engineer", company="Dell Technologies")
+        assert "past tense" in q4["concept_guidance"].lower() or "already built" in q4["concept_guidance"].lower()
+        assert "imagine" in q4["concept_guidance"].lower()
+        assert "concrete" in q5["concept_guidance"].lower() and "experience fit" in q5["concept_guidance"].lower()
+
+    def test_guardrails_catch_hypothetical_q4_design(self):
+        assert looks_like_hypothetical_design(
+            "Thanks, Anil. Imagine you need to design a lightweight REST API for the VisionForge AI inspection service."
+        ) is True
+        assert looks_like_hypothetical_design(
+            "Suppose you were tasked with building an architecture from scratch for your app. How would it work?"
+        ) is True
+        assert looks_like_hypothetical_design(
+            "In your VisionForge AI project, how did you connect the YOLO detection pipeline with FastAPI?"
+        ) is False
+
+    def test_ws_q4_blocks_hypothetical_design_and_falls_back_to_built_resume_project(self, monkeypatch):
+        import uuid
+        from fastapi.testclient import TestClient
+        from app.core import database
+        from app.main import app
+        from app.models.models import Resume
+
+        def custom_stream(kwargs):
+            sys_msg = kwargs["messages"][0]["content"]
+            if "NEXT INTERVIEW TURN (4 of 6" in sys_msg:
+                return ["Thanks for the clear explanation. Imagine you need to design a lightweight REST API for VisionForge AI?"]
+            return None
+
+        self._setup_ws_env(monkeypatch, stream_override_fn=custom_stream)
+        client = TestClient(app)
+        access_token, _ = self._register_user(client)
+
+        # Attach a resume mentioning VisionForge AI directly to this registered user
+        db = database.SessionLocal()
+        try:
+            me_res = client.get("/auth/me", headers={"Authorization": f"Bearer {access_token}"})
+            user_id = me_res.json()["id"] if me_res.status_code == 200 else None
+            if not user_id:
+                from app.models.models import User
+                user_id = db.query(User).order_by(User.created_at.desc()).first().id
+            db.add(Resume(
+                id=str(uuid.uuid4()),
+                user_id=user_id,
+                filename="anil_resume.pdf",
+                parsed_content={"candidate_name": "Anil", "technical_skills": ["Python", "FastAPI"], "years_of_experience": 0.0},
+                raw_text="Anil Pradhan\nProjects:\nVisionForge AI — FastAPI + YOLO11n defect detection & OCR pipeline.\nAI Career Mentor — LangGraph coach.",
+            ))
+            db.commit()
+        finally:
+            db.close()
+
+        sid = str(uuid.uuid4())
+        with client.websocket_connect(
+            f"/interview/ws/{sid}?company=Dell%20Technologies&role=Software%20Engineer&tts_enabled=false",
+            subprotocols=["access_token", access_token],
+        ) as ws:
+            _ = ws.receive_json()
+            while True:
+                m = ws.receive_json()
+                if m.get("type") == "question":
+                    assert m["question_number"] == 1
+                    break
+
+            for expected_q in (2, 3, 4):
+                ans = (
+                    "def reverseList(head):\n    return head"
+                    if expected_q == 4
+                    else f"Structured engineering answer for round {expected_q - 1}."
+                )
+                ws.send_text(ans)
+                while True:
+                    m = ws.receive_json()
+                    if m.get("type") == "question":
+                        assert m["question_number"] == expected_q
+                        if expected_q == 4:
+                            assert looks_like_hypothetical_design(m["content"]) is False
+                            assert "how did you" in m["content"].lower() or "already built" in m["content"].lower() or "visionforge ai" in m["content"].lower()
+                            assert "?" in m["content"]
+                        break

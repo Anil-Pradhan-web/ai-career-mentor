@@ -4,6 +4,7 @@ Delivers real-time streaming dialogue, per-turn private answer evaluation, adapt
 guardrail-sanitized Edge-TTS voice pipelining, and accuracy-grounded 360-degree scorecards.
 """
 import json
+import re
 import asyncio
 from datetime import datetime, timezone
 import time as _time
@@ -26,6 +27,7 @@ from app.core.interview.session import (
 from app.core.interview.prompts import (
     _build_interview_system_prompt,
     build_challenge_brief_prompt,
+    build_conclusion_prompt,
     get_interview_phase_spec,
     sanitize_prompt_input,
     select_session_topics,
@@ -45,6 +47,8 @@ from app.core.interview.state import (
     build_coding_clarification_instruction,
 )
 from app.core.interview.guardrails import (
+    looks_like_hypothetical_design,
+    looks_like_premature_goodbye,
     strip_markdown,
     validate_clean_spoken_turn,
     clean_spoken_response,
@@ -60,6 +64,28 @@ from app.core.interview.feedback import (
 )
 
 MAX_CANDIDATE_MESSAGE_CHARS = 12000
+
+_GENERIC_RESUME_HEADERS = {
+    "projects", "project", "experience", "work history", "employment", "skills",
+    "technical skills", "education", "summary", "profile", "achievements",
+}
+
+
+def _extract_built_project_name(resume_summary: str | None) -> str:
+    """Extract the leading project title from compressed resume text for grounded Q4 fallbacks."""
+    if not resume_summary or not isinstance(resume_summary, str):
+        return ""
+    m = re.search(r"projects?\s*:?\s*\n+(.+)", resume_summary, re.IGNORECASE)
+    if not m:
+        return ""
+    candidate_line = m.group(1).strip()
+    title_match = re.match(r"^[-•*\d.)\s]*([A-Za-z0-9][A-Za-z0-9 ._+&-]{2,40}?)(?:\s*[—–\-|:(]|$)", candidate_line)
+    if not title_match:
+        return ""
+    title = " ".join(title_match.group(1).split()).strip(" .,-:")
+    if not title or title.lower() in _GENERIC_RESUME_HEADERS or len(title.split()) > 5:
+        return ""
+    return title
 
 
 # ── Safe WebSocket Transmission Helpers ─────────────────────────────────────
@@ -1110,7 +1136,7 @@ async def handle_websocket_connection(
                 not conclude_early
                 and last_ev is not None
                 and probe_count_for_phase < 1
-                and total_probes < 3
+                and total_probes < 4
                 and curr_q < total_questions
                 and (wants_hint or wants_followup)
             )
@@ -1125,35 +1151,55 @@ async def handle_websocket_connection(
             transcript_messages = _build_llm_messages(session_data["history"])
 
             if is_final_turn:
-                conclude_turn_prompt = (
-                    f"{system_prompt}\n\n"
-                    "CURRENT STAGE: FINAL WRAP-UP & CONCLUSION.\n"
-                    "INSTRUCTIONS:\n"
-                    "1. Briefly acknowledge the candidate's last answer honestly in 1 sentence (no false praise).\n"
-                    "2. Thank them warmly for their time and state that the interview is complete.\n"
-                    "3. Inform them that you are assembling their 360-degree performance scorecard.\n"
-                    "4. Do NOT ask any further questions."
-                )
-
                 await _safe_send_json(websocket, {"role": "system", "content": "Interview concluding..."})
 
-                try:
-                    msg_content = await _stream_llm_response(
-                        transcript_messages,
-                        websocket,
-                        conclude_turn_prompt,
-                        provider=provider,
-                        tts_queue=persistent_tts_queue,
-                        tts_enabled=session_data["tts_enabled"],
-                        tts_generation=session_data["tts_generation"],
+                safe_name = (
+                    candidate_name.strip()
+                    if candidate_name and candidate_name.strip().lower() not in ("administrator", "admin", "user", "root", "none")
+                    else "there"
+                )
+                if conclude_early and not candidate_text:
+                    # Skip open-ended LLM wrap-up on unanswered button clicks so the AI never answers its own question
+                    msg_content = (
+                        f"Thank you for your time today, {safe_name}! That wraps up our {company} interview session, "
+                        "and I'm compiling your 360-degree performance scorecard now."
                     )
-                except Exception as e:
-                    logger.warning(f"Concluding remark stream failed: {e}")
-                    msg_content = ""
+                else:
+                    conclude_turn_prompt = build_conclusion_prompt(
+                        candidate_name=candidate_name,
+                        company=company,
+                        role=role,
+                        concluded_early=conclude_early,
+                    )
+                    conclude_messages = list(transcript_messages[-2:]) if transcript_messages else []
+                    if not conclude_messages or conclude_messages[-1].get("role") != "user":
+                        conclude_messages.append(
+                            {"role": "user", "content": "Please conclude the interview and summarize my scorecard next."}
+                        )
+                    try:
+                        msg_content = await _stream_llm_response(
+                            conclude_messages,
+                            websocket,
+                            conclude_turn_prompt,
+                            provider=provider,
+                            tts_queue=persistent_tts_queue,
+                            tts_enabled=session_data["tts_enabled"],
+                            tts_generation=session_data["tts_generation"],
+                        )
+                    except Exception as e:
+                        logger.warning(f"Concluding remark stream failed: {e}")
+                        msg_content = ""
 
-                msg_content = clean_spoken_response(msg_content)
-                if not msg_content:
-                    msg_content = "Thank you for your time today! That concludes our interview session. I'll now prepare your detailed 360-degree scorecard."
+                    msg_content = clean_spoken_response(msg_content)
+                    ok_conclude, _ = validate_clean_spoken_turn(msg_content, forbid_question=True)
+                    if not ok_conclude:
+                        non_q = [s.strip() for s in re.split(r"(?<=[.!])\s+", msg_content) if s.strip() and "?" not in s]
+                        trimmed_wrap = " ".join(non_q).strip()
+                        msg_content = (
+                            trimmed_wrap
+                            if trimmed_wrap and len(trimmed_wrap.split()) >= 5
+                            else f"Thank you for your time today, {safe_name}! That concludes our interview session. I'll now prepare your detailed 360-degree scorecard."
+                        )
 
                 conclude_frame = {
                     "role": "interviewer",
@@ -1250,12 +1296,28 @@ async def handle_websocket_connection(
                     if last_ev is not None else ""
                 )
 
+                company_ctx_line = (
+                    "RESUME ANCHOR: Pick ONE project the candidate ALREADY BUILT in their resume and ask how they actually implemented, structured, or debugged it in past tense. NEVER ask 'Imagine you need to design...'."
+                    if next_q == 4
+                    else f"COMPANY CONTEXT ({company}): Ground naturally in {phase_spec['company_context']}."
+                )
+                stage_guard_line = (
+                    f"STAGE RULE: Ask ONE concrete LLD scenario (APIs, schema, workflow) for {company}; NEVER ask 'how does your experience fit into {company}' or culture-fit values here."
+                    if next_q == 5
+                    else (
+                        "STAGE RULE: Ask ONE genuine closing engineering alignment question ending with (?); NEVER say goodbye or end the session on this turn."
+                        if next_q == 6
+                        else ""
+                    )
+                )
+
                 turn_prompt = (
                     f"{system_prompt}\n\n"
                     f"NEXT INTERVIEW TURN ({next_q} of {total_questions} — {phase_spec.get('stage_name', phase_spec['phase_title'])}):\n"
                     f"OBJECTIVE: {phase_spec['phase_goal']}\n"
                     f"TARGET CONCEPTS: {phase_spec['concept_guidance']}\n"
-                    f"COMPANY CONTEXT ({company}): Ground naturally in {phase_spec['company_context']}.\n"
+                    f"{company_ctx_line}\n"
+                    f"{stage_guard_line}\n"
                     f"{adaptive_block}\n\n"
                     "INSTRUCTIONS FOR THIS TURN:\n"
                     "1. Give a concise, encouraging 1-sentence reaction bridging from the candidate's previous answer (honest if weak).\n"
@@ -1297,9 +1359,39 @@ async def handle_websocket_connection(
                     msg_content = ""
 
                 msg_content = clean_spoken_response(msg_content)
-                ok_turn, _reasons = validate_clean_spoken_turn(msg_content)
-                if not msg_content or (not ok_turn and len(msg_content.strip()) < 10):
-                    msg_content = f"Moving to our next topic: in the context of {company}'s engineering systems, how would you approach {phase_spec['concept_guidance']}?"
+                forbid_hypothetical = (next_q == 4)
+                ok_turn, _reasons = validate_clean_spoken_turn(
+                    msg_content,
+                    require_question=not bool(phase_spec.get("requires_brief_card")),
+                    forbid_hypothetical=forbid_hypothetical,
+                )
+                if (
+                    not msg_content
+                    or looks_like_premature_goodbye(msg_content)
+                    or (forbid_hypothetical and looks_like_hypothetical_design(msg_content))
+                    or (not ok_turn and (len(msg_content.strip()) < 10 or "?" not in msg_content))
+                ):
+                    if next_q == 2:
+                        topic_label = (session_data.get("q2_topic") or {}).get("topic", "core computer science fundamentals")
+                        msg_content = f"Let's move to core fundamentals: how would you explain {topic_label} in simple practical terms?"
+                    elif next_q == 4:
+                        proj_name = _extract_built_project_name(resume_summary)
+                        if proj_name:
+                            msg_content = (
+                                f"In the {proj_name} project you already built, how did you structure its main implementation "
+                                "and solve the toughest technical issue?"
+                            )
+                        else:
+                            msg_content = (
+                                "In the main project you already built from your resume, how did you design its data flow, "
+                                "pick your core stack, and debug the toughest technical challenge?"
+                            )
+                    elif next_q == 5:
+                        msg_content = f"Imagine designing a lightweight feature for {role} at {company}: how would you structure the main endpoints and database schema?"
+                    elif next_q == 6:
+                        msg_content = f"When building user-facing features at {company}, what engineering practice matters most to you for reliability and user trust?"
+                    else:
+                        msg_content = f"For our next topic in this {role} interview, how would you approach {phase_spec['phase_goal'].lower()}?"
 
                 next_frame = {
                     "role": "interviewer",

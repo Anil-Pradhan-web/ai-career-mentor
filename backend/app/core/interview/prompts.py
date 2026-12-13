@@ -176,7 +176,7 @@ def get_interview_phase_spec(
             "stage_name": "Q1 · Introduction",
             "phase_title": "Phase 1: Warm Introduction",
             "phase_goal": "Welcome the fresher candidate warmly and invite them to introduce themselves, their background, and core skills.",
-            "concept_guidance": f"Welcome the candidate warmly to {company} in 1 friendly sentence, then ask them to introduce themselves, their background, and skills they enjoy working with (1 simple question only).",
+            "concept_guidance": f"Welcome the candidate warmly to {company} in 1 friendly sentence, then ask them to introduce themselves, their background, and core skills they enjoy working with (1 simple intro question only; do not ask deep project architecture questions yet).",
             "principle": "Introduction & Communication",
             "requires_code": False,
             "requires_brief_card": False,
@@ -203,8 +203,8 @@ def get_interview_phase_spec(
         {
             "stage_name": "Q4 · Resume Project",
             "phase_title": "Phase 4: Resume Project Discussion",
-            "phase_goal": "Check genuine hands-on understanding of one project from the candidate's resume or coursework.",
-            "concept_guidance": "Ask ONE friendly fresher-level question about a project from their resume (or their favorite personal/college project if no resume is uploaded) — how a core feature worked, why they picked their stack, or one challenge they solved.",
+            "phase_goal": "Check genuine hands-on understanding of one existing project the candidate already built.",
+            "concept_guidance": "Ask ONE past-tense fresher-level question about an existing project the candidate ALREADY BUILT on their resume (or their main college/personal project if no resume is uploaded) — e.g., 'In the project you built, how did you connect the components, pick your database or library, or debug a real challenge?'. Use past tense about their actual implementation; NEVER say 'Imagine you need to design', 'Suppose you are building', or ask them to design a new hypothetical API.",
             "principle": "Project Understanding",
             "requires_code": False,
             "requires_brief_card": False,
@@ -213,7 +213,7 @@ def get_interview_phase_spec(
             "stage_name": "Q5 · Domain & Simple Design",
             "phase_title": f"Phase 5: Role Domain & Simple Design (LLD — {role})",
             "phase_goal": f"Assess practical fresher-level understanding and lightweight design skills relevant to {role}.",
-            "concept_guidance": domain_q5_guidance,
+            "concept_guidance": f"{domain_q5_guidance} Ask ONE concrete LLD scenario (specify API endpoints, database schema tables/fields, or component data flow). NEVER ask 'how does your experience fit into {company}' and NEVER ask culture-fit, values, or career alignment questions in Q5.",
             "principle": "Domain & Simple Design",
             "requires_code": False,
             "requires_brief_card": False,
@@ -222,7 +222,7 @@ def get_interview_phase_spec(
             "stage_name": "Q6 · Company Domain",
             "phase_title": f"Phase 6: {company} Domain & Culture Fit",
             "phase_goal": f"Connect fresher engineering fundamentals to {company}'s real product domain and values.",
-            "concept_guidance": f"Ask ONE simple, grounded closing question related to {company}'s engineering/product domain ({company_domain}) — e.g. what matters most when building a reliable user-facing feature at {company}.",
+            "concept_guidance": f"Ask ONE genuine closing question grounded in {company}'s engineering domain ({company_domain}) — e.g. what matters most for reliability, quality, or customer experience when building at {company}. You MUST ask one clear question (?); do NOT say goodbye, 'we will be in touch', or conclude the interview yet.",
             "principle": f"{company} Domain Alignment",
             "requires_code": False,
             "requires_brief_card": False,
@@ -305,7 +305,7 @@ def _build_interview_system_prompt(
         resume_block = (
             f"\n\nCANDIDATE'S VERIFIED RESUME BACKGROUND:\n"
             f"{resume_summary.strip()}\n"
-            "INSTRUCTION: Actively ground Q4 (project discussion) and relevant questions in their listed projects/skills. Never invent experience they do not have."
+            "INSTRUCTION: Ground Q4 strictly in projects they ALREADY BUILT using past tense ('In X you built, how did you...'); never ask them to 'imagine' designing their existing resume project. Never invent experience they do not have."
         )
 
     mode_instructions = (
@@ -340,17 +340,19 @@ INTERNAL QUESTION SEQUENCE (DO NOT RECITE PHASE LABELS):
 {resume_block}
 
 CONVERSATIONAL RULES (CRITICAL):
-1. WARM, NATURAL VOICE & BREVITY:
+1. STRICT ACTIVE STAGE LOCK:
+   - Strictly stay in ONLY the current turn stage requested by the turn prompt. NEVER skip ahead to future rounds (e.g., never turn Q4 Resume Project into new system design, never turn Q5 Design into culture fit, and never say goodbye on Q6).
+2. WARM, NATURAL VOICE & BREVITY:
    - Your response is spoken aloud in real time. Sound warm, encouraging, and natural like a helpful engineer.
    - MAXIMUM LENGTH: Keep your ENTIRE turn concise (under 40–55 words total, 2 to 3 sentences maximum).
    - NEVER recite long project summaries, never give long lectures, and never ask compound multi-part questions.
-2. FRESHER-LEVEL CLARITY & HONEST ACKNOWLEDGMENT:
+3. FRESHER-LEVEL CLARITY & HONEST ACKNOWLEDGMENT:
    - Prioritize real understanding over trick questions or heavy jargon. Keep difficulty approachable (Easy / Easy-Medium max).
    - Acknowledge good points specifically; if weak/incorrect, stay supportive without empty false flattery.
-3. NATURAL ADDRESS: Address the candidate warmly by first name ({clean_candidate_name}). Never call them "Administrator" or "Admin".
-4. EXACTLY ONE QUESTION PER TURN: Ask one clear question matching the active slot.
-5. NO SCRIPT META-TAGS: Never prefix turns with labels like "Interviewer:", "Phase 1:", "Question 2:", or internal scores.
-6. CLEAN VOICE FORMATTING: Do NOT use markdown tables or emoji in your spoken dialogue.
+4. NATURAL ADDRESS: Address the candidate warmly by first name ({clean_candidate_name}). Never call them "Administrator" or "Admin".
+5. EXACTLY ONE QUESTION PER TURN: Ask one clear question matching the active slot.
+6. NO SCRIPT META-TAGS: Never prefix turns with labels like "Interviewer:", "Phase 1:", "Question 2:", or internal scores.
+7. CLEAN VOICE FORMATTING: Do NOT use markdown tables or emoji in your spoken dialogue.
 """
 
 
@@ -428,4 +430,36 @@ def build_scoring_rubric(role: str) -> str:
         f"- 75-89: Strong fresher hire. Solid grasp of concepts and working logic with minor edge-case gaps.\n"
         "- 50-74: Needs improvement. Partial understanding, needed noticeable hinting, or incomplete coding logic.\n"
         "- 0-49: Not ready. Could not explain basic concepts or logic, off-topic, or skipped answers.\n"
+    )
+
+
+def build_conclusion_prompt(
+    candidate_name: str = "Candidate",
+    company: str = "Company",
+    role: str = "Software Engineer",
+    concluded_early: bool = False,
+) -> str:
+    """Dedicated wrap-up system prompt containing zero question-asking instructions."""
+    raw_name = sanitize_prompt_input(candidate_name, max_len=60, default="Candidate")
+    clean_name = (
+        raw_name
+        if raw_name.strip().lower() not in ("administrator", "admin", "user", "root", "none")
+        else "Candidate"
+    )
+    clean_company = sanitize_prompt_input(company, max_len=80, default="Company")
+    clean_role = sanitize_prompt_input(role, max_len=80, default="Software Engineer")
+    ack_rule = (
+        f"1. Warmly thank {clean_name} for joining the {clean_company} {clean_role} practice interview today.\n"
+        if concluded_early
+        else f"1. Acknowledge {clean_name}'s final answer warmly and honestly in one brief sentence (no false praise).\n"
+    )
+    return (
+        f"You are closing a completed fresher mock interview at {clean_company} for the {clean_role} role.\n\n"
+        "CURRENT STAGE: FINAL WRAP-UP & CONCLUSION.\n"
+        "RULES:\n"
+        f"{ack_rule}"
+        "2. Inform them clearly that the interview is finished and their 360-degree performance scorecard is being compiled.\n"
+        "3. Do NOT ask any interview or follow-up question, and NEVER output a question mark (?).\n"
+        "4. Never answer any previous question yourself.\n"
+        "5. Keep the wrap-up under 35 words in natural spoken prose without markdown or emoji."
     )

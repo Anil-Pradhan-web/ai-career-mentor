@@ -7,7 +7,7 @@
 **Built for developers, graduates, and engineering cohorts who need calibrated hiring readiness—not generic LLM guesswork.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Anil-Pradhan-web/ai-career-mentor/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/Anil-Pradhan-web/ai-career-mentor/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/Pytest-201_Passing-10B981?style=for-the-badge&logo=pytest&logoColor=white)](./backend/tests)
+[![Tests](https://img.shields.io/badge/Pytest-207_Passing-10B981?style=for-the-badge&logo=pytest&logoColor=white)](./backend/tests)
 [![Live App](https://img.shields.io/badge/Live_App-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://ai-career-mentor-anil.vercel.app)
 [![API](https://img.shields.io/badge/OpenAPI-FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://ai-career-mentor-anil.onrender.com/docs)
 [![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)](./backend/requirements.txt)
@@ -47,7 +47,7 @@ Most AI career assistants are thin wrappers over a single LLM prompt—inventing
 | **Hands-Free Voice Arena** | Real-time voice-to-text via **Groq Whisper (`whisper-large-v3-turbo`)** + Gemini STT failover (`180s` recording cap, early stop, editable draft) & non-blocking TTS audio |
 | **Global Market Coverage** | `33` curated tech roles · `100` company hiring profiles · `21` locations · `8` currency regions (`INR`, `USD`, `GBP`, `EUR`, `AED`, `CAD`, `SGD`, `AUD`) |
 | **Unit Economics & Protection** | `Upstash Redis` `7`-day SHA-256 response cache, proxy-aware `SlowAPI` IP rate limiting, daily user quotas & automated cooldown gates |
-| **Release Quality** | `201` passing Pytest tests across unit, accuracy, voice STT & E2E suites + strict TypeScript + CI PostgreSQL migrations |
+| **Release Quality** | `207` passing Pytest tests across unit, accuracy, voice STT & E2E suites + strict TypeScript + CI PostgreSQL migrations |
 
 ---
 
@@ -153,7 +153,7 @@ flowchart LR
 | **Backend** | Python `3.13`, FastAPI, Uvicorn, Pydantic v2, `httpx`, `pdfplumber` | Vertical-slice modular monolith (`auth`, `resume`, `roadmap`, `market`, `linkedin`, `interview`, `career`, `user`) deployed on Render |
 | **Database** | Neon PostgreSQL + SQLAlchemy `2.0` + Alembic (`6` migrations) | Stores users, resumes, roadmaps, market runs, interview transcripts/scorecards, activity logs, and analytics |
 | **Cache & Quotas** | Upstash Redis + `SlowAPI` | Distributed IP limits, per-user cooldown locks, daily STT counters, and `7-day` SHA-256 deduplication |
-| **CI/CD & Ops** | GitHub Actions ([`ci.yml`](./.github/workflows/ci.yml)) + Dependabot + `cron-job.org` | Parallel CI (`201` Pytest suite, live `postgres:16` `alembic upgrade head`, Vite prod build & `npm audit`) + `/ping` keep-alive |
+| **CI/CD & Ops** | GitHub Actions ([`ci.yml`](./.github/workflows/ci.yml)) + Dependabot + `cron-job.org` | Parallel CI (`207` Pytest suite, live `postgres:16` `alembic upgrade head`, Vite prod build & `npm audit`) + `/ping` keep-alive |
 
 ---
 
@@ -205,7 +205,7 @@ cd backend && pytest -q
 | :--- | :--- | :--- |
 | **Backend** | `uvicorn app.main:app --reload --port 8000` | Launch FastAPI API & WebSocket server (`backend/`) |
 | **Backend** | `alembic upgrade head` | Apply PostgreSQL / SQLite schema migrations (`backend/`) |
-| **Backend** | `pytest -q` | Run all `201` backend unit, accuracy, voice STT & Tier 1–4 E2E tests (`backend/`) |
+| **Backend** | `pytest -q` | Run all `207` backend unit, accuracy, voice STT & Tier 1–4 E2E tests (`backend/`) |
 | **Frontend** | `npm run dev` | Start Vite dev server on `localhost:3000` (`frontend/`) |
 | **Frontend** | `npm run lint` | Run strict TypeScript check (`tsc --noEmit` in `frontend/`) |
 | **Frontend** | `npm run build` | Build production assets into `frontend/dist/` (`frontend/`) |
