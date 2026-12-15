@@ -18,7 +18,6 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from app.api.career import router as career_router
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.limiter import limiter
@@ -101,7 +100,6 @@ openapi_tags = [
     {"name": "Resume",               "description": "AI-powered resume parsing and skill gap analysis."},
     {"name": "Roadmap",              "description": "Week-by-week career learning plans."},
     {"name": "Market",               "description": "Real-time job market research."},
-    {"name": "Career Full Analysis", "description": "Parallel multi-agent pipeline via LangGraph."},
     {"name": "Interview",            "description": "Mock interview session management."},
     {"name": "LinkedIn",             "description": "LinkedIn profile optimization."},
     {"name": "User",                 "description": "User profile and dashboard stats."},
@@ -115,7 +113,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="AI Career Mentor API",
-        description="Multi-agent career coaching backend — LangGraph + Groq/Google Gemini.",
+        description="Multi-agent career coaching backend — Groq LPU + Google Gemini.",
         version="1.0.0",
         lifespan=lifespan,
         openapi_tags=openapi_tags,
@@ -199,7 +197,6 @@ def create_app() -> FastAPI:
     app.include_router(resume_router,    prefix="/resume",    tags=["Resume"],               dependencies=protected_dep)
     app.include_router(roadmap_router,   prefix="/roadmap",   tags=["Roadmap"],              dependencies=protected_dep)
     app.include_router(market_router,    prefix="/market",    tags=["Market"],               dependencies=protected_dep)
-    app.include_router(career_router,    prefix="/career",    tags=["Career Full Analysis"], dependencies=protected_dep)
     app.include_router(linkedin_router,  prefix="/linkedin",  tags=["LinkedIn"],             dependencies=protected_dep)
     app.include_router(user_router,      prefix="/user",      tags=["User"],                 dependencies=protected_dep)
     app.include_router(interview_router, prefix="/interview", tags=["Interview"])

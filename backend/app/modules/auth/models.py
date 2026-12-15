@@ -29,7 +29,6 @@ class User(Base):
     market_analyses = relationship("MarketAnalysis", back_populates="user", cascade="all, delete")
     interview_sessions = relationship("InterviewSession", back_populates="user", cascade="all, delete")
     activity_logs = relationship("ActivityLog", back_populates="user", cascade="all, delete")
-    career_analyses = relationship("CareerAnalysis", back_populates="user", cascade="all, delete")
 
     def __repr__(self):
         return f"<User id={self.id} email={self.email}>"

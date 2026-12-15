@@ -33,10 +33,9 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "openai/gpt-oss-120b,openai/gpt-oss-20b,qwen/qwen3.8-27b"
 
-    # ── Google Gemini (Failover Inference & Remote Embeddings) ───────────────
+    # ── Google Gemini (Failover Inference) ───────────────────────────────────
     GOOGLE_API_KEY: str = ""
     GOOGLE_MODEL: str = "gemini-2.5-flash,gemini-2.5-flash-lite"
-    GOOGLE_EMBEDDING_MODEL: str = "gemini-embedding-001"
     GOOGLE_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/openai"
 
     # ── Database ─────────────────────────────────────────────────────────────
@@ -50,7 +49,6 @@ class Settings(BaseSettings):
 
     # ── Search Engines ───────────────────────────────────────────────────────
     TAVILY_API_KEY: str = ""
-    BING_SEARCH_API_KEY: str = ""
 
     # ── App ──────────────────────────────────────────────────────────────────
     APP_ENV: str = "development"

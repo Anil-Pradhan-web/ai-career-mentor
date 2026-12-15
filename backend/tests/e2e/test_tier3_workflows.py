@@ -73,7 +73,7 @@ class TestWorkflowFlowA:
             for i in range(8)
         ]
 
-        with patch("app.api.roadmap.run_roadmap_structure", return_value=mock_weeks):
+        with patch("app.modules.roadmap.service.run_roadmap_structure", return_value=mock_weeks):
             roadmap_res = client.post(
                 "/roadmap/generate",
                 json={

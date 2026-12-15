@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.limiter import limiter
 from app.core.voice.stt_engine import MAX_STT_AUDIO_BYTES
-from app.api.deps import get_current_user
+from app.deps import get_current_user
 from app.modules.interview import service
 from app.modules.interview.schemas import InterviewTranscribeResponse
 

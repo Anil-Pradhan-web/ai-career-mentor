@@ -6,7 +6,6 @@ programmatic fallback generation, and profile density strategy.
 """
 import hashlib
 import json
-import sys
 from typing import Any, Dict, Optional
 
 from fastapi import HTTPException
@@ -17,7 +16,7 @@ from app.core.activity import log_activity
 from app.core.cache import get_cached_response, set_cached_response
 from app.core.rate_limit import check_daily_limit, increment_usage
 from app.models.validation import LinkedInStrategyModel
-from app.modules.linkedin.models import CareerAnalysis, MarketAnalysis, Resume
+from app.modules.linkedin.models import MarketAnalysis, Resume
 from app.modules.linkedin.schemas import LinkedInOptimizeRequest
 
 _LINKEDIN_SYSTEM_PROMPT = """\
@@ -280,14 +279,6 @@ def run_linkedin_agent(
         return fallback
 
 
-def _resolve_linkedin_agent():
-    """Resolve run_linkedin_agent dynamically to respect unittest.mock.patch on app.api.linkedin."""
-    shim = sys.modules.get("app.api.linkedin")
-    if shim and hasattr(shim, "run_linkedin_agent"):
-        return getattr(shim, "run_linkedin_agent")
-    return run_linkedin_agent
-
-
 async def optimize_linkedin_profile(
     req: LinkedInOptimizeRequest,
     current_user: Any,
@@ -299,14 +290,12 @@ async def optimize_linkedin_profile(
     if not req.target_role or len(req.target_role.strip()) < 2:
         raise HTTPException(status_code=400, detail="Target role is required.")
 
-    # Fetch latest resume and market context from db
     resume = db.query(Resume).filter(Resume.user_id == current_user.id).order_by(Resume.uploaded_at.desc()).first()
     resume_analysis = resume.parsed_content if (resume and resume.parsed_content) else None
 
     market = db.query(MarketAnalysis).filter(MarketAnalysis.user_id == current_user.id).order_by(MarketAnalysis.created_at.desc()).first()
     market_analysis = market.analysis if (market and market.analysis) else None
 
-    # Compute content hashes for cache key uniqueness
     resume_hash = hashlib.sha256(json.dumps(resume_analysis, sort_keys=True).encode("utf-8")).hexdigest() if resume_analysis else "no_resume"
     market_hash = hashlib.sha256(json.dumps(market_analysis, sort_keys=True).encode("utf-8")).hexdigest() if market_analysis else "no_market"
 
@@ -317,8 +306,7 @@ async def optimize_linkedin_profile(
         return {"strategy": cached, "cached": True}
 
     try:
-        runner = _resolve_linkedin_agent()
-        result = runner(
+        result = run_linkedin_agent(
             req.target_role,
             resume_analysis=resume_analysis,
             market_analysis=market_analysis,
@@ -349,7 +337,6 @@ __all__ = [
     "_LINKEDIN_SYSTEM_PROMPT",
     "_get_fallback_linkedin_strategy",
     "run_linkedin_agent",
-    "_resolve_linkedin_agent",
     "optimize_linkedin_profile",
 ]
 

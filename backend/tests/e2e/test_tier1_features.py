@@ -175,7 +175,7 @@ class TestRoadmapSlice:
             {"week": i + 1, "topic": f"Topic for Week {i + 1}", "learning_goals": ["Goal 1", "Goal 2"], "mini_project": f"Build project for week {i + 1}."}
             for i in range(8)
         ]
-        with patch("app.api.roadmap.run_roadmap_structure", return_value=mock_roadmap_structure):
+        with patch("app.modules.roadmap.service.run_roadmap_structure", return_value=mock_roadmap_structure):
             response = client.post(
                 "/roadmap/generate",
                 json={
@@ -381,7 +381,7 @@ class TestLinkedInSlice:
             ],
             "featured_post_draft": "🚀 Just deployed a modular backend with sub-10ms response times!"
         }
-        with patch("app.api.linkedin.run_linkedin_agent", return_value=mock_strategy):
+        with patch("app.modules.linkedin.service.run_linkedin_agent", return_value=mock_strategy):
             response = client.post(
                 "/linkedin/optimize",
                 json={"target_role": "Backend Engineer"},
@@ -410,7 +410,7 @@ class TestLinkedInSlice:
         assert response.status_code == 401
 
     def test_linkedin_fallback_strategy_structure(self):
-        from app.api.linkedin import _get_fallback_linkedin_strategy
+        from app.modules.linkedin.service import _get_fallback_linkedin_strategy
         fallback = _get_fallback_linkedin_strategy(
             "Cloud Engineer",
             strengths=["Terraform", "Kubernetes"],
@@ -435,7 +435,7 @@ class TestLinkedInSlice:
             "outreach_templates": [],
             "featured_post_draft": "Draft"
         }
-        with patch("app.api.linkedin.run_linkedin_agent", return_value=mock_strategy) as mock_agent:
+        with patch("app.modules.linkedin.service.run_linkedin_agent", return_value=mock_strategy) as mock_agent:
             res1 = client.post(
                 "/linkedin/optimize",
                 json={"target_role": "QA Engineer"},

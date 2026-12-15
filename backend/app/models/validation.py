@@ -299,31 +299,3 @@ class RoadmapModel(BaseModel):
             )
         return self
 
-
-# ── Executive Career Synthesis ───────────────────────────────────────────────
-class ExecutiveSummaryModel(BaseModel):
-    market_fit_narrative: str = ""
-    key_strengths_identified: List[str] = []
-    primary_bottlenecks: List[str] = []
-    execution_bridge: str = ""
-    offer_strategy: str = ""
-
-    @field_validator("market_fit_narrative", mode="before")
-    @classmethod
-    def normalise_market_fit(cls, v: Any) -> str:
-        return str(v) if v is not None else ""
-
-    @field_validator("key_strengths_identified", "primary_bottlenecks", mode="before")
-    @classmethod
-    def normalise_str_list(cls, v: Any) -> List[str]:
-        if isinstance(v, list):
-            return [str(item) for item in v if item]
-        if isinstance(v, str) and v.strip():
-            return [v.strip()]
-        return []
-
-    @field_validator("execution_bridge", "offer_strategy", mode="before")
-    @classmethod
-    def normalise_strategy_str(cls, v: Any) -> str:
-        return str(v) if v is not None else ""
-

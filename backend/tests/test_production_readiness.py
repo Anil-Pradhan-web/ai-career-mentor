@@ -16,7 +16,7 @@ from app.models import models  # noqa: F401 - register all ORM tables on Base.me
 
 
 def test_alembic_upgrade_head_creates_all_orm_tables(tmp_path, monkeypatch):
-    """Fresh DB migrated via Alembic must contain every SQLAlchemy ORM table including career_analyses."""
+    """Fresh DB migrated via Alembic must contain every SQLAlchemy ORM table."""
     db_file = tmp_path / "fresh_prod.db"
     fresh_url = f"sqlite:///{db_file.as_posix()}"
 
@@ -36,7 +36,6 @@ def test_alembic_upgrade_head_creates_all_orm_tables(tmp_path, monkeypatch):
     expected_orm_tables = set(Base.metadata.tables.keys())
     missing = expected_orm_tables - migrated_tables
     assert not missing, f"Alembic upgrade head missed ORM tables: {missing}"
-    assert "career_analyses" in migrated_tables
 
 
 def test_production_settings_validation_and_postgres_normalization():

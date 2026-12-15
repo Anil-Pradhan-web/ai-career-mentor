@@ -103,7 +103,7 @@ class TestUserLifecycleScenario:
         }
 
         # First request consumes usage
-        with patch("app.api.linkedin.run_linkedin_agent", return_value=mock_strategy):
+        with patch("app.modules.linkedin.service.run_linkedin_agent", return_value=mock_strategy):
             res1 = client.post(
                 "/linkedin/optimize",
                 json={"target_role": "Backend Architect"},

@@ -252,7 +252,7 @@ class TestRoadmapServiceEndToEnd:
             return partial_llm_weeks
 
         req = RoadmapRequest(target_role="Generative AI / LLM Engineer", skill_gaps=gaps, provider="google")
-        with patch("app.modules.roadmap.service._resolve_runner_structure", return_value=_fake_runner):
+        with patch("app.modules.roadmap.service.run_roadmap_structure", side_effect=_fake_runner):
             res = await generate_roadmap(req, user, db_session)
 
         assert seen_kwargs.get("provider") == "google"

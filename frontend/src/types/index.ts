@@ -187,29 +187,3 @@ export interface LinkedInStrategy {
     outreach_templates?: OutreachTemplate[];
     featured_post_draft?: string | FeaturedPostDraft;
 }
-
-// ── Full Analysis (AI OS) ────────────────────────────────────────────────────
-export interface ExecutiveSummary {
-    market_fit_narrative?: string;
-    key_strengths_identified?: string[];
-    primary_bottlenecks?: string[];
-    execution_bridge?: string;
-    offer_strategy?: string;
-}
-
-export interface FullAnalysisOutput {
-    resume_analysis: ResumeAnalysis;
-    market_trends: MarketTrends;
-    roadmap: Roadmap;
-    linkedin_strategy: LinkedInStrategy;
-    executive_summary?: ExecutiveSummary;
-}
-
-export interface FullAnalysisResponse {
-    status: "success" | "partial_success" | "error";
-    id?: string;
-    output: FullAnalysisOutput;
-    logs: string[];
-    errors: string[];
-    metadata: Record<string, any>;
-}

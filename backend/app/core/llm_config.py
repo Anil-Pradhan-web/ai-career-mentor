@@ -113,14 +113,6 @@ AGENT_PROFILES = {
         "default_temperature": 0.2,
         "fallback_chain": ["groq", "google"],
     },
-    "synthesis": {
-        "env_prefix": "AGENT_SYNTHESIS",
-        "capability": "reasoning",
-        "default_provider": "groq",
-        "default_model": _primary_groq_model(),
-        "default_temperature": 0.3,
-        "fallback_chain": ["groq", "google"],
-    },
 }
 
 

@@ -2,9 +2,6 @@
 fastapi>=0.110.0,<0.137.0
 uvicorn[standard]>=0.29.0
 
-# ── LangGraph ─────────────────────────────────────────────────────────────────
-langgraph>=0.2.0
-
 # ── OpenAI-compatible client (for Groq & Google Gemini) ───────────────────────
 openai>=1.30.0
 

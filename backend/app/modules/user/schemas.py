@@ -12,7 +12,6 @@ class UserProfileResponse(BaseModel):
 class UserStatsResponse(BaseModel):
     user: Dict[str, Any]
     lastResume: Optional[Dict[str, Any]] = None
-    analysisHistory: List[Dict[str, Any]] = []
     roadmapHistory: List[Dict[str, Any]] = []
     interviewHistory: List[Dict[str, Any]] = []
     usageToday: Dict[str, int] = {}

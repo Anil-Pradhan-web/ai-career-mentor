@@ -2,7 +2,7 @@
 LinkedIn vertical slice module.
 """
 from app.modules.linkedin.router import router, optimize_linkedin
-from app.modules.linkedin.models import CareerAnalysis, Resume, MarketAnalysis
+from app.modules.linkedin.models import Resume, MarketAnalysis
 from app.modules.linkedin.schemas import (
     LinkedInOptimizeRequest,
     LinkedInOptimizeResponse,
@@ -19,7 +19,6 @@ from app.modules.linkedin.service import (
 __all__ = [
     "router",
     "optimize_linkedin",
-    "CareerAnalysis",
     "Resume",
     "MarketAnalysis",
     "LinkedInOptimizeRequest",

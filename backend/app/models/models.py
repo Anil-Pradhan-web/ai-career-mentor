@@ -97,24 +97,3 @@ class InterviewSession(Base):
 
     def __repr__(self):
         return f"<InterviewSession id={self.id} role={self.target_role} score={self.score}>"
-
-
-# ── CareerAnalysis ────────────────────────────────────────────────────────────
-class CareerAnalysis(Base):
-    __tablename__ = "career_analyses"
-
-    id              = Column(String, primary_key=True, default=_uuid)
-    user_id         = Column(String, ForeignKey("users.id"), nullable=False)
-    target_role     = Column(String, nullable=False)
-    location        = Column(String, nullable=False)
-    resume_analysis = Column(JSON, nullable=True)
-    market_analysis = Column(JSON, nullable=True)
-    roadmap         = Column(JSON, nullable=True)
-    linkedin_strategy = Column(JSON, nullable=True)
-    executive_summary = Column(JSON, nullable=True)
-    created_at      = Column(DateTime(timezone=True), default=_now)
-
-    user = relationship("User", back_populates="career_analyses")
-
-    def __repr__(self):
-        return f"<CareerAnalysis id={self.id} role={self.target_role}>"

@@ -1,8 +1,8 @@
 """
 Roadmap Agents — LLM-powered roadmap structure and details generation.
 
-These are the agent runner functions imported by workflow.py for the LangGraph pipeline
-and by the API layer for the standalone /roadmap/generate endpoint.
+These are the agent runner functions used by app.modules.roadmap.service
+for the /roadmap/generate endpoint.
 """
 import json as _json
 import time

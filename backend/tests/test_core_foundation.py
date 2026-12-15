@@ -5,7 +5,7 @@ Validates:
 1. Pydantic Settings configuration, environment loading, and production safeguards.
 2. SQLAlchemy 2.0 connection pooling, Base DeclarativeBase, and clean imports without raw DDL.
 3. Redis distributed cache and rate limiter clean in-memory fallback.
-4. Canonical shared dependencies in app.deps and app.api.deps.
+4. Canonical shared dependencies in app.deps.
 5. Alembic migration revision 4f8e9a1b2c3d schema alignment and idempotency.
 """
 
@@ -21,7 +21,6 @@ from app.core.database import Base, get_db
 import app.core.cache as cache_module
 import app.core.rate_limit as rate_limit_module
 import app.deps as canonical_deps
-import app.api.deps as api_deps
 
 
 # ==============================================================================
@@ -285,11 +284,6 @@ class TestSharedDependencies:
             assert hasattr(canonical_deps, name)
             assert getattr(canonical_deps, name) is not None
 
-    def test_api_deps_backwards_compatibility(self):
-        for name in ["get_db", "get_settings", "oauth2_scheme", "get_current_user"]:
-            assert hasattr(api_deps, name)
-            assert getattr(api_deps, name) is getattr(canonical_deps, name)
-
 
 # ==============================================================================
 # 5. Alembic Migration Idempotency Tests
@@ -405,4 +399,60 @@ class TestBug001CorsAndSqliteSafeguards:
             assert db_file.exists()
         finally:
             corrupt_engine.dispose()
+
+
+# ==============================================================================
+# 7. Surgical Hardening Fixes Tests
+# ==============================================================================
+class TestSurgicalHardeningFixes:
+    def test_production_secret_key_empty_disallowed(self):
+        with pytest.raises(ValueError, match="CRITICAL: SECRET_KEY must be a non-empty, non-default secret in production!"):
+            Settings(
+                APP_ENV="production",
+                DATABASE_URL="postgresql://user:pass@localhost:5432/dbname",
+                SECRET_KEY="",
+            )
+
+    def test_production_secret_key_whitespace_disallowed(self):
+        with pytest.raises(ValueError, match="CRITICAL: SECRET_KEY must be a non-empty, non-default secret in production!"):
+            Settings(
+                APP_ENV="production",
+                DATABASE_URL="postgresql://user:pass@localhost:5432/dbname",
+                SECRET_KEY="   \t\n  ",
+            )
+
+    def test_production_secret_key_placeholder_disallowed(self):
+        with pytest.raises(ValueError, match="CRITICAL: SECRET_KEY must be a non-empty, non-default secret in production!"):
+            Settings(
+                APP_ENV="production",
+                DATABASE_URL="postgresql://user:pass@localhost:5432/dbname",
+                SECRET_KEY="dev-secret-change-in-prod",
+            )
+
+    def test_cache_pop_safe_when_key_absent_or_expired(self):
+        cache_module._cache_fallback.clear()
+        cache_key = cache_module._generate_key("expired_key")
+        cache_module._cache_fallback[cache_key] = {
+            "data": {"cached": True},
+            "expires_at": time.time() - 100.0,
+        }
+
+        res = cache_module.get_cached_response("expired_key")
+        assert res is None
+        assert cache_key not in cache_module._cache_fallback
+
+    def test_rate_limit_pop_safe_when_gap_block_expired(self):
+        rate_limit_module.reset_in_memory_fallbacks()
+        rate_limit_module.reset_limits()
+        from datetime import datetime, timezone, timedelta
+        uid = "test_user_surgical"
+        feature = "interview"
+
+        rate_limit_module._usage_block_fallback[uid] = {
+            feature: {"expires_at": datetime.now(timezone.utc) - timedelta(hours=1)}
+        }
+
+        is_blocked = rate_limit_module.is_gap_blocked(uid, feature)
+        assert is_blocked is False
+        assert feature not in rate_limit_module._usage_block_fallback.get(uid, {})
 

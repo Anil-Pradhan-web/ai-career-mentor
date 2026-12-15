@@ -164,18 +164,3 @@ def run_roadmap_details(
         provider=provider,
     )
 
-
-def run_career_synthesis(
-    system_prompt: str,
-    user_content: str,
-    response_model: Optional[Type[BaseModel]] = None,
-) -> Any:
-    """Executes Career OS Executive Synthesis Agent."""
-    return _call_agent_llm(
-        agent_name="synthesis",
-        system_prompt=system_prompt,
-        user_content=user_content,
-        response_model=response_model,
-        temperature=0.3,
-    )
-

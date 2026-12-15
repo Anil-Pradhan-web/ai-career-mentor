@@ -19,8 +19,6 @@ ai-career-mentor/
 │   │   ├── main.py                      # Application factory, lifespan hooks, LIFO middleware, /health & /ping
 │   │   ├── deps.py                      # Auth dependency exports (get_current_user)
 │   │   ├── agents/registry.py           # Persistent HTTP pool, model rotation, circuit breakers, JSON repair
-│   │   ├── api/                         # Compatibility shims + /career history router
-│   │   ├── ai/                          # Standalone AI primitives (UnifiedLLMClient, Embeddings, VectorStore, CircuitBreaker)
 │   │   ├── core/
 │   │   │   ├── config.py                # Pydantic BaseSettings + production SQLite/SECRET_KEY validation
 │   │   │   ├── database.py              # SQLAlchemy engine & SessionLocal
@@ -38,7 +36,7 @@ ai-career-mentor/
 │   │   │   └── voice/voice_engine.py    # Edge-TTS primary + Groq Orpheus WAV fallback + 50MB LRU cache
 │   │   ├── models/                      # Shared ORM models (models.py) & Pydantic schemas/validators
 │   │   └── modules/                     # Vertical slices: auth, resume, roadmap, market, linkedin, interview, user
-│   └── tests/                           # 193 tests (unit, accuracy, production readiness & E2E tiers 1–4)
+│   └── tests/                           # 172 tests (unit, accuracy, production readiness & E2E tiers 1–4)
 └── frontend/
     ├── src/
     │   ├── App.tsx                      # GoogleOAuthProvider + AuthProvider + BrowserRouter + Toaster
@@ -51,7 +49,7 @@ ai-career-mentor/
     └── vercel.json                      # SPA rewrites + X-Content-Type-Options / Referrer-Policy headers
 ```
 
-> **Runtime vs. Subsystem Modules Note:** All live HTTP and WebSocket routes invoke `app/core/llm_client.py` → `app/agents/registry.py` (REST) or `app/core/interview/llm.py` (async streaming). `backend/app/ai/` provides standalone AI subsystem classes (`UnifiedLLMClient`, `RemoteEmbeddingsClient`, `VectorStore`, `CircuitBreaker`) exercised by `tests/test_ai_subsystem.py`. Likewise, `langgraph` is declared in `backend/requirements.txt`, while active request flows execute directly within `app/modules/*` and `app/core/*`.
+> **Runtime Execution Note:** All live HTTP routes invoke `app/core/llm_client.py` → `app/agents/registry.py`, while WebSocket interview streaming invokes `app/core/interview/llm.py`. Request flows execute directly within `app/modules/*` and `app/core/*`.
 
 ---
 
@@ -150,7 +148,6 @@ erDiagram
     USERS ||--o{ MARKET_ANALYSES : "owns"
     USERS ||--o{ INTERVIEW_SESSIONS : "owns"
     USERS ||--o{ ACTIVITY_LOGS : "records"
-    USERS ||--o{ CAREER_ANALYSES : "owns"
 
     USERS {
         string id PK
@@ -197,18 +194,6 @@ erDiagram
         string user_id FK
         string action
         string feature
-        datetime created_at
-    }
-    CAREER_ANALYSES {
-        string id PK
-        string user_id FK
-        string target_role
-        string location
-        json resume_analysis
-        json market_analysis
-        json roadmap
-        json linkedin_strategy
-        json executive_summary
         datetime created_at
     }
 ```

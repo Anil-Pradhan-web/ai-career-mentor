@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.core.config import settings
 from app.core.rate_limit import reset_in_memory_fallbacks, get_usage
 from app.core.voice import stt_engine
-from app.api.deps import get_current_user
+from app.deps import get_current_user
 from app.main import app
 
 

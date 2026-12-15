@@ -28,7 +28,7 @@ FastAPI exception handlers in `backend/app/main.py` return normalized JSON:
 | :--- | :--- |
 | `400` | Business validation failure (e.g., duplicate registration email, non-PDF file, file `> 5 MB`, invalid PDF magic bytes, empty `target_role`) |
 | `401` | Invalid email/password, expired/malformed JWT, or Google token verification error |
-| `404` | Owned record (`session_id`, `roadmap_id`, `analysis_id`, `career_analysis.id`) does not exist for the authenticated user |
+| `404` | Owned record (`session_id`, `roadmap_id`, `analysis_id`) does not exist for the authenticated user |
 | `422` | Pydantic request validation failure (`detail` contains FastAPI error list), or uploaded PDF has no extractable text |
 | `429` | SlowAPI IP limit exceeded (`15/min` on auth, `1000/hr` global) **or** per-user `DAILY_LIMIT_*` / `GAP_BLOCK_DAYS_*` active |
 | `500` | Unexpected server exception (sanitized message; no stack trace leaked to client) |
@@ -232,14 +232,12 @@ Uses the user's latest saved `Resume` and `MarketAnalysis` (cached 7 days by con
 
 ---
 
-## 8. Career History & User Stats (`/career`, `/user` · JWT Required)
+## 8. User Stats (`/user` · JWT Required)
 
 | Method | Path | Query / Param | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/career/history` | — | Lists persisted `CareerAnalysis` snapshots |
-| `DELETE` | `/career/history/{id}` | `id` | Deletes a `CareerAnalysis` record |
 | `GET` | `/user/profile` | — | `{ id, name, email, created_at }` |
-| `GET` | `/user/stats` | `tz_offset` (`-840..840`) | Timezone-adjusted streak, weekly/monthly activity, `lastResume`, `usageToday`, `dailyLimits`, `gapBlocks`, `activityLog` |
+| `GET` | `/user/stats` | `tz_offset` (`-840..840`) | Timezone-adjusted streak, weekly/monthly activity, `lastResumeAnalysis`, `usageToday`, `dailyLimits`, `gapBlocks`, `activityLog` |
 
 ---
 

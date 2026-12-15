@@ -8,7 +8,6 @@ import asyncio
 import copy
 import hashlib
 import json
-import sys
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException
@@ -23,7 +22,7 @@ from app.core.search_engine import enrich_weeks_with_resources
 from app.modules.roadmap.models import CareerRoadmap
 from app.modules.roadmap.schemas import RoadmapRequest, RoadmapResponse, RoadmapWeek
 
-# ── Re-exports from core.roadmap (used by workflow.py and tests) ─────────────
+# ── Re-exports from core.roadmap ─────────────────────────────────────────────
 from app.core.roadmap.agents import (
     run_roadmap_structure,
     run_roadmap_details_batch,
@@ -35,22 +34,6 @@ from app.core.roadmap.helpers import (
     build_validated_weeks as _build_validated_weeks,
     validate_skill_gap_coverage as _validate_skill_gap_coverage,
 )
-
-
-def _resolve_runner_structure():
-    """Resolve run_roadmap_structure dynamically to respect unittest.mock.patch on app.api.roadmap."""
-    shim = sys.modules.get("app.api.roadmap")
-    if shim and hasattr(shim, "run_roadmap_structure"):
-        return getattr(shim, "run_roadmap_structure")
-    return run_roadmap_structure
-
-
-def _resolve_runner_details_batch():
-    """Resolve run_roadmap_details_batch dynamically to respect unittest.mock.patch on app.api.roadmap."""
-    shim = sys.modules.get("app.api.roadmap")
-    if shim and hasattr(shim, "run_roadmap_details_batch"):
-        return getattr(shim, "run_roadmap_details_batch")
-    return run_roadmap_details_batch
 
 
 # ── DB Transaction Helpers ───────────────────────────────────────────────────
@@ -188,9 +171,8 @@ async def generate_roadmap(
             )
             return RoadmapResponse(id=roadmap_id, target_role=target_role, weeks=weeks_objs)
 
-        structure_runner = _resolve_runner_structure()
         structure = await asyncio.to_thread(
-            structure_runner,
+            run_roadmap_structure,
             target_role=target_role,
             skill_gaps=skill_gaps,
             market_trend="Stable",
@@ -213,10 +195,9 @@ async def generate_roadmap(
                 chunk_1 = structure[0:4]
                 chunk_2 = structure[4:]
 
-                details_runner = _resolve_runner_details_batch()
                 batch_results = await asyncio.gather(
-                    asyncio.to_thread(details_runner, chunk_1, target_role, body.provider),
-                    asyncio.to_thread(details_runner, chunk_2, target_role, body.provider),
+                    asyncio.to_thread(run_roadmap_details_batch, chunk_1, target_role, body.provider),
+                    asyncio.to_thread(run_roadmap_details_batch, chunk_2, target_role, body.provider),
                 )
 
                 raw_weeks = []
@@ -232,9 +213,8 @@ async def generate_roadmap(
                 weeks, _repaired = _validate_skill_gap_coverage(weeks, skill_gaps)
             except (ValueError, Exception) as parse_err:
                 logger.warning(f"roadmap: batch parse failed ({parse_err}), attempting repair via fallback")
-                repair_runner = _resolve_runner_structure()
                 repair_structure = await asyncio.to_thread(
-                    repair_runner, target_role=target_role, skill_gaps=skill_gaps, provider=body.provider
+                    run_roadmap_structure, target_role=target_role, skill_gaps=skill_gaps, provider=body.provider
                 )
                 if repair_structure:
                     try:

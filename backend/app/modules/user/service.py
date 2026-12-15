@@ -25,15 +25,6 @@ def _is_quota_activity(action: Optional[str]) -> bool:
     return not (action or "").strip().endswith("(Fallback)")
 
 
-def log_activity(db: Session, user_id: str, action: str, feature: str) -> ActivityLog:
-    """Log an activity event for the given user."""
-    log = ActivityLog(user_id=user_id, action=action, feature=feature)
-    db.add(log)
-    db.commit()
-    db.refresh(log)
-    return log
-
-
 def get_user_dashboard_stats(
     current_user: User,
     db: Session,
@@ -63,18 +54,6 @@ def get_user_dashboard_stats(
     )
     last_resume = resumes[0] if resumes else None
     resume_analysis = last_resume.parsed_content if last_resume else None
-
-    # Full career analysis logs
-    career_logs = (
-        db.query(ActivityLog)
-        .filter(ActivityLog.user_id == current_user.id, ActivityLog.feature == "full_analysis")
-        .order_by(ActivityLog.created_at.desc())
-        .all()
-    )
-    analysis_history = [
-        {"created_at": iso_z(log.created_at), "action": log.action}
-        for log in career_logs
-    ]
 
     # 2. Roadmaps
     roadmaps = (
@@ -142,7 +121,6 @@ def get_user_dashboard_stats(
         )
 
     raw_today_usage_sum = sum(usage_today.values())
-    career_report_depth_today = 100 if usage_today.get("full_analysis", 0) > 0 else 0
 
     gap_blocks: Dict[str, int] = {}
     for f, block_days in GAP_BLOCK_DAYS.items():
@@ -193,7 +171,6 @@ def get_user_dashboard_stats(
         "market": "#10b981",
         "interview": "#f59e0b",
         "linkedin": "#a78bfa",
-        "full_analysis": "#06b6d4",
     }
     activity_log = [
         {
@@ -233,8 +210,6 @@ def get_user_dashboard_stats(
         "activityLog": activity_log,
         "roadmapHistory": roadmap_history,
         "interviewHistory": interview_history,
-        "analysisHistory": analysis_history,
         "todayActionCount": today_action_count,
-        "careerReportDepthToday": career_report_depth_today,
         "streak": streak,
     }

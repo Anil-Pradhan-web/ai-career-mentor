@@ -73,7 +73,7 @@ Triggered on `push` and `pull_request` to `main` (with `concurrency` auto-cancel
 
 | Job Name (Status Check) | Environment & Cache | Verification Gates |
 | :--- | :--- | :--- |
-| **`Backend Quality & Tests`** | Ubuntu, Python `3.13`, pip cache (`backend/requirements.txt`) | `pip check`, `python -m compileall -q app tests`, `ruff check app tests --select E9,F63,F7,F82`, `pytest -q` (`CI=true`, 193 tests) |
+| **`Backend Quality & Tests`** | Ubuntu, Python `3.13`, pip cache (`backend/requirements.txt`) | `pip check`, `python -m compileall -q app tests`, `ruff check app tests --select E9,F63,F7,F82`, `pytest -q` (`CI=true`, 172 tests) |
 | **`PostgreSQL Migrations & Startup Smoke`** | Ubuntu, Python `3.13`, `postgres:16` service (`pg_isready` health check) | `alembic upgrade head` against PostgreSQL (`APP_ENV=production`) + `TestClient(app)` check asserting `GET /ping` (`200`) and `GET /health` (`200`, `database.status == "connected"`) |
 | **`Frontend Typecheck, Build & Audit`** | Ubuntu, Node `22`, npm cache (`frontend/package-lock.json`) | `npm ci`, `npm run lint` (`tsc --noEmit`), `npm run build` (`tsc && vite build`), `ls -lh dist/assets`, `npm audit --omit=dev --audit-level=high` |
 

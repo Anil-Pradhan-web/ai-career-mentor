@@ -7,7 +7,7 @@
 **Built for developers, graduates, and engineering cohorts who need calibrated hiring readiness—not generic LLM guesswork.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Anil-Pradhan-web/ai-career-mentor/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/Anil-Pradhan-web/ai-career-mentor/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/Pytest-207_Passing-10B981?style=for-the-badge&logo=pytest&logoColor=white)](./backend/tests)
+[![Tests](https://img.shields.io/badge/Pytest-172_Passing-10B981?style=for-the-badge&logo=pytest&logoColor=white)](./backend/tests)
 [![Live App](https://img.shields.io/badge/Live_App-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://ai-career-mentor-anil.vercel.app)
 [![API](https://img.shields.io/badge/OpenAPI-FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://ai-career-mentor-anil.onrender.com/docs)
 [![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)](./backend/requirements.txt)
@@ -47,7 +47,7 @@ Most AI career assistants are thin wrappers over a single LLM prompt—inventing
 | **Hands-Free Voice Arena** | Real-time voice-to-text via **Groq Whisper (`whisper-large-v3-turbo`)** + Gemini STT failover (`180s` recording cap, early stop, editable draft) & non-blocking TTS audio |
 | **Global Market Coverage** | `33` curated tech roles · `100` company hiring profiles · `21` locations · `8` currency regions (`INR`, `USD`, `GBP`, `EUR`, `AED`, `CAD`, `SGD`, `AUD`) |
 | **Unit Economics & Protection** | `Upstash Redis` `7`-day SHA-256 response cache, proxy-aware `SlowAPI` IP rate limiting, daily user quotas & automated cooldown gates |
-| **Release Quality** | `207` passing Pytest tests across unit, accuracy, voice STT & E2E suites + strict TypeScript + CI PostgreSQL migrations |
+| **Release Quality** | `172` passing Pytest tests across unit, accuracy, voice STT & E2E suites + strict TypeScript + CI PostgreSQL migrations |
 
 ---
 
@@ -97,7 +97,7 @@ https://github.com/user-attachments/assets/e9550f19-c7a6-43ed-9a7d-b0072e11d61e
 | **3. Live Market Intelligence** | Benchmarks compensation expectations & target company stacks | `GET /market/trends`<br>`GET /market/config` | Tavily web search + deep scrape across `33` roles, `100` companies, `21` cities & `8` currencies (`INR`, `USD`, `GBP`, `EUR`, `AED`, `CAD`, `SGD`, `AUD`) |
 | **4. LinkedIn Conversion Kit** | Turns resume & market signal into recruiter-discoverable copy | `POST /linkedin/optimize` | Synthesizes saved Resume + Market + Role into `3` headlines, a 4-part Markdown About bio, SEO keywords, `3` cold DM scripts & a showcase post |
 | **5. Voice & Code Interview Arena** | Simulates real FAANG/SaaS technical + coding loops interactively | `WS /interview/ws/{session_id}`<br>`POST /interview/transcribe`<br>`GET /interview/history` | 6 calibrated rounds (`Intro` → `Core CS` → `LeetCode + Monaco` → `Project Deep-Dive` → `LLD` → `Company Fit`), session resume, `tts_generation` barge-in, **Whisper STT** & `360°` scorecard |
-| **6. Command Center Analytics** | Keeps learners accountable across weekly momentum & quotas | `GET /user/stats`<br>`GET /career/history` | Timezone-aware (`tz_offset`) daily streaks, weekly/monthly activity charts, live quota countdowns & saved analysis history |
+| **6. Command Center Analytics** | Keeps learners accountable across weekly momentum & quotas | `GET /user/stats`<br>`GET /user/profile` | Timezone-aware (`tz_offset`) daily streaks, weekly/monthly activity charts, live quota countdowns & recent history |
 
 ---
 
@@ -131,7 +131,7 @@ flowchart LR
     Vercel["Vercel Edge CDN\nStatic SPA + Strict Headers"]
     Render["Render Web Service\nFastAPI · Uvicorn · WebSockets"]
     Groq["Groq LPU & Whisper\ngpt-oss-120b → 20b → qwen3.8-27b\nwhisper-large-v3-turbo (STT)"]
-    Gemini["Google Gemini Failover\ngemini-2.5-flash → flash-lite\nAudio STT + gemini-embedding-001"]
+    Gemini["Google Gemini Failover\ngemini-2.5-flash → flash-lite\nAudio STT"]
     Neon["Neon PostgreSQL\nSQLAlchemy 2.0 + 6 Alembic Migrations"]
     Upstash["Upstash Redis\nSlowAPI + Fair-Use Quotas + 7d SHA-256 Cache"]
     Tavily["Tavily + DuckDuckGo\nLive Search & Resource Grounding"]
@@ -153,7 +153,7 @@ flowchart LR
 | **Backend** | Python `3.13`, FastAPI, Uvicorn, Pydantic v2, `httpx`, `pdfplumber` | Vertical-slice modular monolith (`auth`, `resume`, `roadmap`, `market`, `linkedin`, `interview`, `career`, `user`) deployed on Render |
 | **Database** | Neon PostgreSQL + SQLAlchemy `2.0` + Alembic (`6` migrations) | Stores users, resumes, roadmaps, market runs, interview transcripts/scorecards, activity logs, and analytics |
 | **Cache & Quotas** | Upstash Redis + `SlowAPI` | Distributed IP limits, per-user cooldown locks, daily STT counters, and `7-day` SHA-256 deduplication |
-| **CI/CD & Ops** | GitHub Actions ([`ci.yml`](./.github/workflows/ci.yml)) + Dependabot + `cron-job.org` | Parallel CI (`207` Pytest suite, live `postgres:16` `alembic upgrade head`, Vite prod build & `npm audit`) + `/ping` keep-alive |
+| **CI/CD & Ops** | GitHub Actions ([`ci.yml`](./.github/workflows/ci.yml)) + Dependabot + `cron-job.org` | Parallel CI (`172` Pytest suite, live `postgres:16` `alembic upgrade head`, Vite prod build & `npm audit`) + `/ping` keep-alive |
 
 ---
 
@@ -205,7 +205,7 @@ cd backend && pytest -q
 | :--- | :--- | :--- |
 | **Backend** | `uvicorn app.main:app --reload --port 8000` | Launch FastAPI API & WebSocket server (`backend/`) |
 | **Backend** | `alembic upgrade head` | Apply PostgreSQL / SQLite schema migrations (`backend/`) |
-| **Backend** | `pytest -q` | Run all `207` backend unit, accuracy, voice STT & Tier 1–4 E2E tests (`backend/`) |
+| **Backend** | `pytest -q` | Run all `172` backend unit, accuracy, voice STT & Tier 1–4 E2E tests (`backend/`) |
 | **Frontend** | `npm run dev` | Start Vite dev server on `localhost:3000` (`frontend/`) |
 | **Frontend** | `npm run lint` | Run strict TypeScript check (`tsc --noEmit` in `frontend/`) |
 | **Frontend** | `npm run build` | Build production assets into `frontend/dist/` (`frontend/`) |
@@ -220,6 +220,7 @@ cd backend && pytest -q
 | **[Documentation Hub](./docs/README.md)** | All Roles | Role-based onboarding paths & full documentation directory |
 | **[Architecture Overview](./docs/architecture.md)** | Engineers | Vertical-slice map, circuit breaker state machine, WebSocket FSM sequence & DB ER diagram |
 | **[API & WebSocket Reference](./docs/api-reference.md)** | Frontend / API | Complete REST & `WS /interview/ws/{session_id}` contracts, auth, schemas & `429` responses |
+| **[Command Center Stats & Quotas](./docs/api-reference.md#8-user-stats-user--jwt-required)** | Product / API | Timezone-adjusted streak & cooldown telemetry endpoints (`GET /user/stats`, `GET /user/profile`) |
 | **[Deployment & CI/CD](./docs/deployment-and-ci.md)** | DevOps / Release | Vercel, Render, Neon, Upstash setup, env var matrix, Alembic guide & GitHub Actions |
 | **[Production Runbook](./docs/production-runbook.md)** | SRE / On-Call | Smoke checks, rollback procedures & live incident triage (`503`, `429` bursts, TTS/STT failover) |
 | **[Security & Quota Model](./docs/security-and-quotas.md)** | Security / Capacity | Trust boundaries, input sanitization, JWT/CORS guards, rate-limiting layers & token capacity math |
