@@ -188,7 +188,7 @@ Hint / follow-up / clarification branches are selected by `build_hint_instructio
 sequenceDiagram
     autonumber
     participant C as Candidate (SPA)
-    participant WS as /interview/ws/{session_id}
+    participant WS as /interview/ws
     participant O as Turn orchestrator
     participant E as Evaluator
     participant G as Guardrails
@@ -218,7 +218,7 @@ sequenceDiagram
     WS->>G: validate spoken turn
     G-->>WS: reason list → repair / regenerate
     WS->>T: enqueue sentence batches (4 sentences / 240 chars)
-    T-->>C: audio chunks; stale generations dropped on barge-in
+    T-->>C: audio chunks, stale generations dropped on barge-in
 ```
 
 ### 2.3 Résumé analysis — deterministic grounding pipeline
