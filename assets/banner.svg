@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 300" width="1280" height="300" role="img" aria-label="AI Career Mentor — deterministic-first career intelligence">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1220"/>
+      <stop offset="55%" stop-color="#101B31"/>
+      <stop offset="100%" stop-color="#0A0F1C"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="nodeFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#16233C"/>
+      <stop offset="100%" stop-color="#111C31"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#1E293B" stroke-width="1" opacity="0.5"/>
+    </pattern>
+    <radialGradient id="glow" cx="0.16" cy="0.18" r="0.85">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="0.92" cy="0.9" r="0.7">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1280" height="300" fill="url(#bg)"/>
+  <rect width="1280" height="300" fill="url(#grid)"/>
+  <rect width="1280" height="300" fill="url(#glow)"/>
+  <rect width="1280" height="300" fill="url(#glow2)"/>
+
+  <!-- Left: identity -->
+  <rect x="64" y="58" width="3" height="112" rx="1.5" fill="url(#accent)"/>
+  <text x="86" y="96" fill="#E2E8F0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="42" font-weight="700" letter-spacing="0.5">AI Career Mentor</text>
+  <text x="88" y="130" fill="#94A3B8" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" letter-spacing="0.2">Rule engines own the numbers. LLMs own the language.</text>
+  <text x="88" y="156" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">deterministic ATS &#183; search-grounded market data &#183; 6-phase interview engine</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#7DD3FC">
+    <rect x="86" y="178" width="104" height="28" rx="14" fill="#0F2740" stroke="#1E4B72" stroke-width="1"/>
+    <text x="138" y="196" text-anchor="middle" fill="#7DD3FC">FastAPI</text>
+
+    <rect x="200" y="178" width="82" height="28" rx="14" fill="#0F2740" stroke="#1E4B72" stroke-width="1"/>
+    <text x="241" y="196" text-anchor="middle" fill="#7DD3FC">React 18</text>
+
+    <rect x="292" y="178" width="118" height="28" rx="14" fill="#0F2740" stroke="#1E4B72" stroke-width="1"/>
+    <text x="351" y="196" text-anchor="middle" fill="#7DD3FC">PostgreSQL</text>
+
+    <rect x="420" y="178" width="86" height="28" rx="14" fill="#0F2740" stroke="#1E4B72" stroke-width="1"/>
+    <text x="463" y="196" text-anchor="middle" fill="#7DD3FC">Redis</text>
+
+    <rect x="516" y="178" width="132" height="28" rx="14" fill="#0F2740" stroke="#1E4B72" stroke-width="1"/>
+    <text x="582" y="196" text-anchor="middle" fill="#7DD3FC">170 tests</text>
+  </g>
+
+  <!-- Right: abstract request topology -->
+  <g opacity="0.95">
+    <g stroke="#2B3B57" stroke-width="1.5" fill="none">
+      <path d="M902 80 H960"/>
+      <path d="M902 150 H960"/>
+      <path d="M902 220 H960"/>
+    </g>
+
+    <g font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13">
+      <rect x="742" y="56" width="160" height="48" rx="10" fill="url(#nodeFill)" stroke="#31456B" stroke-width="1"/>
+      <text x="822" y="85" text-anchor="middle" fill="#CBD5E1">React SPA</text>
+
+      <rect x="742" y="126" width="160" height="48" rx="10" fill="url(#nodeFill)" stroke="#31456B" stroke-width="1"/>
+      <text x="822" y="155" text-anchor="middle" fill="#CBD5E1">FastAPI</text>
+
+      <rect x="742" y="196" width="160" height="48" rx="10" fill="url(#nodeFill)" stroke="#31456B" stroke-width="1"/>
+      <text x="822" y="225" text-anchor="middle" fill="#CBD5E1">Engines</text>
+
+      <rect x="960" y="56" width="196" height="48" rx="10" fill="#101D33" stroke="#3B5170" stroke-width="1"/>
+      <text x="1058" y="85" text-anchor="middle" fill="#94A3B8">PostgreSQL</text>
+
+      <rect x="960" y="126" width="196" height="48" rx="10" fill="#101D33" stroke="#3B5170" stroke-width="1"/>
+      <text x="1058" y="155" text-anchor="middle" fill="#94A3B8">Redis quota locks</text>
+
+      <rect x="960" y="196" width="196" height="48" rx="10" fill="#101D33" stroke="#3B5170" stroke-width="1"/>
+      <text x="1058" y="225" text-anchor="middle" fill="#94A3B8">Groq / Gemini</text>
+    </g>
+
+    <circle cx="1184" cy="80" r="4" fill="#34D399"/>
+    <circle cx="1184" cy="150" r="4" fill="#34D399"/>
+    <circle cx="1184" cy="220" r="4" fill="#F59E0B"/>
+  </g>
+
+  <rect x="0" y="298" width="1280" height="2" fill="url(#accent)" opacity="0.65"/>
+</svg>

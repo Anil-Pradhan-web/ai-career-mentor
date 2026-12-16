@@ -2,6 +2,8 @@
 
 # AI Career Mentor
 
+<img src="assets/banner.svg" alt="AI Career Mentor — deterministic-first career intelligence platform" width="100%" />
+
 **Rule engines own the numbers. LLMs own the language.**
 
 A career-readiness platform where deterministic computation — not model intuition — produces every score, salary band, and employer list, and LLM output is treated as untrusted input at every boundary.
@@ -435,6 +437,7 @@ ai-career-mentor/
 │   ├── vite.config.ts              # port 3000, @ alias, env loading
 │   └── vercel.json                 # SPA rewrites + security headers
 ├── start.bat                       # local launcher for both servers
+├── assets/banner.svg               # README hero graphic (hand-authored SVG)
 └── README.md
 ```
 
