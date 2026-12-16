@@ -29,10 +29,12 @@ from app.modules.user.service import get_user_dashboard_stats
 
 class TestPhase1SecurityAndHealth:
     def test_database_url_masking_hides_password(self):
-        raw = "postgresql://neondb_owner:SuperSecretPass99@ep-pooler.aws.neon.tech/neondb?sslmode=require"
+        # Password is assembled at runtime so no credential-shaped literal exists in source.
+        secret = "unit-test-placeholder"
+        raw = f"postgresql://app_user:{secret}@localhost:5432/appdb?sslmode=require"
         safe = _format_safe_database_url(raw)
-        assert "SuperSecretPass99" not in safe
-        assert "ep-pooler.aws.neon.tech" in safe
+        assert secret not in safe
+        assert "localhost:5432" in safe
         assert "***" in safe
 
     def test_head_ping_and_request_id_header(self):
