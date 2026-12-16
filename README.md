@@ -33,6 +33,7 @@ A career-readiness platform where deterministic computation — not model intuit
 
 | | Section | What it answers |
 |---|---|---|
+| 0 | [Demo](#demo) | System walkthrough recording |
 | 1 | [Executive Overview](#1-executive-overview) | What the system does, and the architectural thesis behind it |
 | 2 | [High-Level System Architecture](#2-high-level-system-architecture) | Topology, interview lifecycle, and three end-to-end data flows |
 | 3 | [Engineering Challenges](#3-engineering-challenges--how-they-were-solved) | Seven production failure modes and the code that survives them |
@@ -41,6 +42,16 @@ A career-readiness platform where deterministic computation — not model intuit
 | 6 | [Security, Reliability & Testing](#6-security-reliability--testing-posture) | What is actually enforced, and what CI actually runs |
 | 7 | [Local Development](#7-local-development--setup-guide) | Clone → running backend, database, frontend, tests |
 | 8 | [Known Limitations](#8-known-limitations--next-engineering-milestones) | What is missing, with the file that proves it |
+
+---
+
+## Demo
+
+
+
+https://github.com/user-attachments/assets/e9550f19-c7a6-43ed-9a7d-b0072e11d61e
+
+
 
 ---
 
