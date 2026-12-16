@@ -4,6 +4,7 @@ LinkedIn domain service & business logic.
 Single source of truth for LinkedIn profile optimization, AI prompting,
 programmatic fallback generation, and profile density strategy.
 """
+import asyncio
 import hashlib
 import json
 from typing import Any, Dict, Optional
@@ -14,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.activity import log_activity
 from app.core.cache import get_cached_response, set_cached_response
-from app.core.rate_limit import check_daily_limit, increment_usage
+from app.core.rate_limit import commit_daily_quota, release_daily_quota, reserve_daily_quota
 from app.models.validation import LinkedInStrategyModel
 from app.modules.linkedin.models import MarketAnalysis, Resume
 from app.modules.linkedin.schemas import LinkedInOptimizeRequest
@@ -285,28 +286,30 @@ async def optimize_linkedin_profile(
     db: Session,
 ) -> dict:
     """Generates a LinkedIn profile optimization strategy for the target role."""
-    check_daily_limit(current_user.id, "linkedin")
-
-    if not req.target_role or len(req.target_role.strip()) < 2:
-        raise HTTPException(status_code=400, detail="Target role is required.")
-
-    resume = db.query(Resume).filter(Resume.user_id == current_user.id).order_by(Resume.uploaded_at.desc()).first()
-    resume_analysis = resume.parsed_content if (resume and resume.parsed_content) else None
-
-    market = db.query(MarketAnalysis).filter(MarketAnalysis.user_id == current_user.id).order_by(MarketAnalysis.created_at.desc()).first()
-    market_analysis = market.analysis if (market and market.analysis) else None
-
-    resume_hash = hashlib.sha256(json.dumps(resume_analysis, sort_keys=True).encode("utf-8")).hexdigest() if resume_analysis else "no_resume"
-    market_hash = hashlib.sha256(json.dumps(market_analysis, sort_keys=True).encode("utf-8")).hexdigest() if market_analysis else "no_market"
-
-    cached = get_cached_response("linkedin_opt_v5", req.target_role, req.provider, resume_hash, market_hash)
-    if cached:
-        increment_usage(current_user.id, "linkedin")
-        log_activity(db, current_user.id, f"Optimized LinkedIn for {req.target_role} (Cached)", "linkedin")
-        return {"strategy": cached, "cached": True}
-
+    reservation = reserve_daily_quota(current_user.id, "linkedin")
+    committed = False
     try:
-        result = run_linkedin_agent(
+        if not req.target_role or len(req.target_role.strip()) < 2:
+            raise HTTPException(status_code=400, detail="Target role is required.")
+
+        resume = db.query(Resume).filter(Resume.user_id == current_user.id).order_by(Resume.uploaded_at.desc()).first()
+        resume_analysis = resume.parsed_content if (resume and resume.parsed_content) else None
+
+        market = db.query(MarketAnalysis).filter(MarketAnalysis.user_id == current_user.id).order_by(MarketAnalysis.created_at.desc()).first()
+        market_analysis = market.analysis if (market and market.analysis) else None
+
+        resume_hash = hashlib.sha256(json.dumps(resume_analysis, sort_keys=True).encode("utf-8")).hexdigest() if resume_analysis else "no_resume"
+        market_hash = hashlib.sha256(json.dumps(market_analysis, sort_keys=True).encode("utf-8")).hexdigest() if market_analysis else "no_market"
+
+        cached = get_cached_response("linkedin_opt_v5", req.target_role, req.provider, resume_hash, market_hash)
+        if cached:
+            commit_daily_quota(current_user.id, "linkedin", reservation)
+            committed = True
+            log_activity(db, current_user.id, f"Optimized LinkedIn for {req.target_role} (Cached)", "linkedin")
+            return {"strategy": cached, "cached": True}
+
+        result = await asyncio.to_thread(
+            run_linkedin_agent,
             req.target_role,
             resume_analysis=resume_analysis,
             market_analysis=market_analysis,
@@ -322,7 +325,8 @@ async def optimize_linkedin_profile(
             log_activity(db, current_user.id, f"Optimized LinkedIn for {req.target_role} (Fallback)", "linkedin")
         else:
             set_cached_response("linkedin_opt_v5", result, req.target_role, req.provider, resume_hash, market_hash)
-            increment_usage(current_user.id, "linkedin")
+            commit_daily_quota(current_user.id, "linkedin", reservation)
+            committed = True
             log_activity(db, current_user.id, f"Optimized LinkedIn for {req.target_role}", "linkedin")
         return {"strategy": result, "cached": False}
 
@@ -331,6 +335,9 @@ async def optimize_linkedin_profile(
     except Exception as e:
         logger.error(f"LinkedIn optimization error: {e}")
         raise HTTPException(status_code=500, detail=f"LinkedIn optimization failed: {str(e)}")
+    finally:
+        if not committed:
+            release_daily_quota(current_user.id, "linkedin", reservation)
 
 
 __all__ = [

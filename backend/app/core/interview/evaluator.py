@@ -12,6 +12,7 @@ import asyncio
 from loguru import logger
 
 from app.core.config import settings
+from app.core import provider_health
 from app.core.interview.llm import (
     _apply_provider_cooldown,
     _extra_body_for_model,
@@ -225,6 +226,7 @@ async def evaluate_answer(
                     raise ValueError("Evaluator returned empty content")
 
                 ev = AnswerEvaluation.from_raw(content)
+                provider_health.record_provider_success(provider_name)
                 logger.info(
                     f"[interview] Evaluator -> phase={phase} score={ev.score} "
                     f"verdict={ev.verdict} action={ev.next_action} (provider={provider_name}, model={model_name})"

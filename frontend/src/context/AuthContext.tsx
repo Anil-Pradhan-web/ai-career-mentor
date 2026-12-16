@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { loginUser, registerUser, googleLogin as apiGoogleLogin } from "@/services/auth";
+import { loginUser, registerUser, googleLogin as apiGoogleLogin, logoutUser as apiLogoutUser } from "@/services/auth";
 
 export interface AuthUser {
   name: string;
@@ -115,13 +115,23 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const logout = () => {
+    const rt = localStorage.getItem("refreshToken");
     localStorage.removeItem("token");
     localStorage.removeItem("refreshToken");
     localStorage.removeItem("userName");
     localStorage.removeItem("userEmail");
     setToken(null);
     setUser(null);
-    window.location.href = "/login";
+
+    const redirect = () => {
+      window.location.href = "/login";
+    };
+
+    if (rt && rt !== "null" && rt !== "undefined") {
+      void apiLogoutUser(rt).catch(() => {}).finally(redirect);
+      return;
+    }
+    redirect();
   };
 
   return (

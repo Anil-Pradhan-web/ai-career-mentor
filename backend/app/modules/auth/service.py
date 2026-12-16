@@ -70,9 +70,75 @@ def authenticate_user(user_in: UserLogin, db: Session) -> Dict[str, Any]:
     return create_token_pair(db_user)
 
 
+_revoked_jti_lock = __import__("threading").Lock()
+_revoked_jtis: Dict[str, float] = {}
+
+
+def reset_revoked_jti_cache() -> None:
+    """Clear the in-memory refresh token JTI blacklist (for tests)."""
+    with _revoked_jti_lock:
+        _revoked_jtis.clear()
+
+
+def _consume_refresh_jti(jti: str, exp: Any) -> bool:
+    """Atomically mark a refresh token JTI as consumed/revoked.
+
+    Returns True on first consumption, or False if the JTI was already used/revoked.
+    """
+    import time
+    from app.core import rate_limit
+
+    now = time.time()
+    ttl = (
+        max(1, int(float(exp) - now))
+        if isinstance(exp, (int, float))
+        else get_settings().REFRESH_TOKEN_EXPIRE_DAYS * 86400
+    )
+
+    redis_client = rate_limit.redis_client
+    if redis_client is not None:
+        try:
+            was_set = redis_client.set(f"auth_revoked_jti:{jti}", "1", ex=ttl, nx=True)
+            return bool(was_set)
+        except Exception as exc:
+            logger.warning(f"Redis JTI revocation unavailable, falling back to memory: {exc}")
+
+    with _revoked_jti_lock:
+        if len(_revoked_jtis) > 4096:
+            expired = [k for k, expires_at in _revoked_jtis.items() if expires_at <= now]
+            for k in expired:
+                _revoked_jtis.pop(k, None)
+        existing_exp = _revoked_jtis.get(jti)
+        if existing_exp is not None and existing_exp > now:
+            return False
+        _revoked_jtis[jti] = now + ttl
+        return True
+
+
+def revoke_refresh_token(refresh_token: str) -> bool:
+    """Explicitly revoke a refresh token (best-effort on logout)."""
+    if not refresh_token or not refresh_token.strip():
+        return False
+    try:
+        payload = jwt.decode(refresh_token, SECRET_KEY, algorithms=[ALGORITHM])
+    except JWTError:
+        return False
+    if payload.get("type") != "refresh":
+        return False
+    jti = payload.get("jti")
+    if not jti:
+        return False
+    return _consume_refresh_jti(str(jti), payload.get("exp"))
+
+
 def authenticate_google(credential: str, db: Session) -> Dict[str, Any]:
     """Authenticate a user via Google OAuth (ID token or access token)."""
     settings = get_settings()
+    if settings.APP_ENV == "production" and not (settings.GOOGLE_CLIENT_ID or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google OAuth is not configured on the server",
+        )
     token_str = credential.strip()
     try:
         # Check if access token ('ya29.' or not standard JWT)
@@ -93,7 +159,12 @@ def authenticate_google(credential: str, db: Session) -> Dict[str, Any]:
                 clock_skew_in_seconds=10,
             )
 
-        email = idinfo["email"].strip().lower()
+        if idinfo.get("email_verified") is not True:
+            raise ValueError("Google account email is not verified")
+
+        email = (idinfo.get("email") or "").strip().lower()
+        if not email:
+            raise ValueError("Google token did not include an email address")
         name = idinfo.get("name", email.split("@")[0])
 
         db_user = db.query(User).filter(User.email == email).first()
@@ -105,6 +176,8 @@ def authenticate_google(credential: str, db: Session) -> Dict[str, Any]:
 
         return create_token_pair(db_user)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Google Auth Error: {str(e)}")
         raise HTTPException(
@@ -114,7 +187,7 @@ def authenticate_google(credential: str, db: Session) -> Dict[str, Any]:
 
 
 def refresh_access_token(refresh_token: str, db: Session) -> Dict[str, Any]:
-    """Validate refresh token and issue a new token pair."""
+    """Validate refresh token and issue a new token pair with single-use rotation."""
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate refresh token",
@@ -124,7 +197,10 @@ def refresh_access_token(refresh_token: str, db: Session) -> Dict[str, Any]:
         if payload.get("type") != "refresh":
             raise credentials_exception
         user_id = payload.get("sub")
-        if not user_id:
+        jti = payload.get("jti")
+        if not user_id or not jti:
+            raise credentials_exception
+        if not _consume_refresh_jti(str(jti), payload.get("exp")):
             raise credentials_exception
     except JWTError:
         raise credentials_exception

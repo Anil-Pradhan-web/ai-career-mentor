@@ -28,11 +28,20 @@ def login(request: Request, user: UserLogin, db: Session = Depends(get_db)):
 
 
 @router.post("/google", response_model=TokenResponse, summary="Sign in or sign up with Google OAuth")
-def google_login(data: GoogleLogin, db: Session = Depends(get_db)):
+@limiter.limit(AUTH_RATE_LIMIT)
+def google_login(request: Request, data: GoogleLogin, db: Session = Depends(get_db)):
     return service.authenticate_google(data.credential, db)
 
 
 @router.post("/refresh", response_model=TokenResponse, summary="Refresh expired access token")
-def refresh_token(body: RefreshTokenRequest, db: Session = Depends(get_db)):
+@limiter.limit(AUTH_RATE_LIMIT)
+def refresh_token(request: Request, body: RefreshTokenRequest, db: Session = Depends(get_db)):
     return service.refresh_access_token(body.refresh_token, db)
+
+
+@router.post("/logout", summary="Revoke refresh token on logout")
+@limiter.limit(AUTH_RATE_LIMIT)
+def logout(request: Request, body: RefreshTokenRequest):
+    revoked = service.revoke_refresh_token(body.refresh_token)
+    return {"status": "ok", "revoked": revoked}
 

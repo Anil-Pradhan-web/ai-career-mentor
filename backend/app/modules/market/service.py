@@ -18,7 +18,7 @@ from app.core.market.service import (
     EXPERIENCE_MULTIPLIERS,
 )
 from app.core.market.history import save_market_analysis
-from app.core.rate_limit import check_daily_limit, increment_usage
+from app.core.rate_limit import commit_daily_quota, release_daily_quota, reserve_daily_quota
 from app.modules.market.models import MarketAnalysis
 from app.modules.auth.models import User
 from app.modules.market.schemas import MarketTrendsModel
@@ -165,15 +165,16 @@ async def get_trends(
     provider: Optional[str] = None,
 ) -> dict:
     """Fetch deterministic, region-aware job market trends and persist analysis."""
+    reservation = reserve_daily_quota(current_user.id, "market")
+    committed = False
     try:
-        check_daily_limit(current_user.id, "market")
-
         data = await get_market_intelligence(role, location, provider, seniority)
         data = _normalize_market_enrichment(data)
 
         if data.get("is_live"):
             save_market_analysis(db, current_user.id, role, location, data)
-            increment_usage(current_user.id, "market")
+            commit_daily_quota(current_user.id, "market", reservation)
+            committed = True
             log_activity(db, current_user.id, f"Researched Market for {role}", "market")
         else:
             logger.warning("market/trends returned unavailable state (is_live=False) — skipping quota charge.")
@@ -184,6 +185,9 @@ async def get_trends(
     except Exception as exc:
         logger.exception("Market trends pipeline failed")
         raise HTTPException(status_code=500, detail=f"Market error: {exc}")
+    finally:
+        if not committed:
+            release_daily_quota(current_user.id, "market", reservation)
 
 
 def delete_analysis(

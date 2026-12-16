@@ -20,3 +20,11 @@ export const refreshToken = async (token: string) => {
     const { data } = await axios.post(`${client.defaults.baseURL}/auth/refresh`, { refresh_token: token });
     return data;
 };
+
+export const logoutUser = async (token: string) => {
+    await axios.post(
+        `${client.defaults.baseURL}/auth/logout`,
+        { refresh_token: token },
+        { timeout: 1200 }
+    );
+};

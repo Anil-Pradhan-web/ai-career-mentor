@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from app.core.config import settings
 from app.core.llm_config import parse_model_candidates
+from app.core import provider_health
 
 # -----------------------------------------------------------------------------
 # Shared Persistent HTTP Client (Prevents socket thrashing on Render)
@@ -38,7 +39,7 @@ def _get_http_client() -> httpx.Client:
 # Circuit Breaker State (module-level singleton)
 # -----------------------------------------------------------------------------
 _CIRCUIT_BREAKER = {"fails": 0, "disabled_until": 0.0}
-_CIRCUIT_BREAKERS: dict[str, dict] = {}
+_CIRCUIT_BREAKERS = provider_health._CIRCUIT_BREAKERS
 _CB_FAIL_THRESHOLD = 4       # failures before tripping
 _CB_BASE_DISABLE_SECS = 20   # initial disable window (exponential on repeated trips)
 _CB_PERMANENT_DISABLE_SECS = 3600  # long disable for auth/payment/billing errors
@@ -69,9 +70,7 @@ def _extract_rate_limit_wait(exc: Exception) -> float:
 
 
 def _get_circuit_breaker(provider: str) -> dict:
-    if provider not in _CIRCUIT_BREAKERS:
-        _CIRCUIT_BREAKERS[provider] = {"fails": 0, "disabled_until": 0.0}
-    return _CIRCUIT_BREAKERS[provider]
+    return provider_health.get_circuit_breaker(provider)
 
 
 # -----------------------------------------------------------------------------
@@ -191,8 +190,7 @@ def call_llm(
                             f"Permanent provider failure [{active_provider}] — fail-fast. "
                             f"Disabling for {_CB_PERMANENT_DISABLE_SECS}s: {exc}"
                         )
-                        cb["fails"] = 1
-                        cb["disabled_until"] = time.time() + _CB_PERMANENT_DISABLE_SECS
+                        provider_health.set_permanent_provider_disable(active_provider, _CB_PERMANENT_DISABLE_SECS)
                         permanent_failure = True
                         break
 
@@ -221,18 +219,19 @@ def call_llm(
                             logger.warning(
                                 f"Rate-limited [{active_provider}] — waiting {wait:.1f}s before retry"
                             )
-                            time.sleep(wait)
+                            provider_health.sleep_backoff_with_jitter(wait)
                         else:
-                            time.sleep(1 * (attempt + 1))
+                            provider_health.sleep_backoff_with_jitter(1 * (attempt + 1))
 
             if permanent_failure or not rotate_model:
                 break
 
         if not permanent_failure:
-            cb["fails"] += 1
-            trips = cb["fails"]
-            disable_secs = min(_CB_BASE_DISABLE_SECS * (2 ** (trips - 1)), 60)
-            cb["disabled_until"] = time.time() + disable_secs
+            trips, disable_secs = provider_health.record_provider_failure(
+                active_provider,
+                base_disable_secs=_CB_BASE_DISABLE_SECS,
+                max_disable_secs=60.0,
+            )
             logger.error(
                 f"Circuit breaker TRIPPED for [{active_provider}] "
                 f"(fail #{trips}, disabled {disable_secs}s)."
@@ -395,12 +394,7 @@ def _next_in_chain(current: str, chain: list[str]) -> Optional[str]:
 
 
 def _reset_circuit_breaker(provider: Optional[str] = None) -> None:
-    if provider:
-        cb = _get_circuit_breaker(provider)
-        cb["fails"] = 0
-        cb["disabled_until"] = 0.0
-    else:
-        _CIRCUIT_BREAKERS.clear()
+    provider_health.reset_provider_health(provider)
     _CIRCUIT_BREAKER["fails"] = 0
 
 

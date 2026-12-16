@@ -91,6 +91,7 @@ class TestAuthSlice:
     def test_auth_google_login_flow(self, client):
         mock_idinfo = {
             "email": f"google-user-{uuid.uuid4().hex[:6]}@gmail.com",
+            "email_verified": True,
             "name": "Google Tester",
             "sub": "google-oauth-12345"
         }

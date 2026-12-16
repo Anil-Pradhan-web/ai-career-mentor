@@ -1,14 +1,18 @@
+from collections import OrderedDict
 import hashlib
 import json
+import threading
 import time
 from loguru import logger
 from typing import Optional
 from app.core.config import settings
 
 CACHE_EXPIRY_SECONDS = 60 * 60 * 24 * 7  # 7 days
+CACHE_FALLBACK_MAX_ENTRIES = 256
 
-# In-memory fallback cache for when Redis is offline or not configured
-_cache_fallback: dict[str, dict] = {}
+# Bounded in-memory fallback cache for when Redis is offline or not configured
+_cache_lock = threading.Lock()
+_cache_fallback: OrderedDict[str, dict] = OrderedDict()
 
 
 def _generate_key(prefix: str, *args) -> str:
@@ -20,7 +24,8 @@ def _generate_key(prefix: str, *args) -> str:
 
 def clear_cache_fallback() -> None:
     """Clear in-memory fallback cache (primarily for tests)."""
-    _cache_fallback.clear()
+    with _cache_lock:
+        _cache_fallback.clear()
 
 
 def get_cached_response(prefix: str, *args) -> Optional[dict]:
@@ -42,14 +47,14 @@ def get_cached_response(prefix: str, *args) -> Optional[dict]:
         except Exception as e:
             logger.error(f"[cache] Redis GET error: {e}. Falling back to in-memory cache.")
 
-    # Fallback to in-memory cache
-    if key in _cache_fallback:
-        entry = _cache_fallback[key]
-        if time.time() < entry["expires_at"]:
-            logger.info(f"[cache] IN-MEMORY HIT: {prefix} ({key[-8:]})")
-            return entry["data"]
-        else:
-            # Clean up expired entry
+    # Fallback to bounded LRU in-memory cache
+    with _cache_lock:
+        if key in _cache_fallback:
+            entry = _cache_fallback[key]
+            if time.time() < entry["expires_at"]:
+                _cache_fallback.move_to_end(key)
+                logger.info(f"[cache] IN-MEMORY HIT: {prefix} ({key[-8:]})")
+                return entry["data"]
             _cache_fallback.pop(key, None)
 
     return None
@@ -75,10 +80,14 @@ def set_cached_response(prefix: str, response: dict, *args) -> None:
             logger.error(f"[cache] Redis SET error: {e}. Storing in in-memory cache fallback.")
 
     if not redis_success:
-        # Fallback to in-memory cache
         expires_at = time.time() + CACHE_EXPIRY_SECONDS
-        _cache_fallback[key] = {
-            "data": response,
-            "expires_at": expires_at,
-        }
+        with _cache_lock:
+            if key in _cache_fallback:
+                _cache_fallback.move_to_end(key)
+            while len(_cache_fallback) >= CACHE_FALLBACK_MAX_ENTRIES:
+                _cache_fallback.popitem(last=False)
+            _cache_fallback[key] = {
+                "data": response,
+                "expires_at": expires_at,
+            }
         logger.info(f"[cache] IN-MEMORY SET: {prefix} ({key[-8:]})")

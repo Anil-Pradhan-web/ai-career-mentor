@@ -14,9 +14,12 @@ Architecture (post-audit fix):
 import httpx
 import asyncio
 import datetime
+import ipaddress
 import json
 import re
+import socket
 import sys
+from urllib.parse import urljoin, urlparse
 from typing import Any, Dict, List, Optional, Tuple
 from collections import defaultdict, Counter
 from loguru import logger
@@ -342,18 +345,77 @@ def clean_text_content(text: str) -> str:
     return text
 
 
+def _is_public_ip(raw_ip: str) -> bool:
+    """Return True only if raw_ip is globally routable (rejects private, loopback, link-local, reserved)."""
+    try:
+        ip = ipaddress.ip_address(raw_ip.split("%")[0])
+    except ValueError:
+        return False
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+async def _validate_public_http_url(url: str) -> str:
+    """Validate that url is HTTP(S) targeting a public routable host (SSRF protection)."""
+    parsed = urlparse((url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Blocked invalid URL scheme or host: {url}")
+
+    host = parsed.hostname.lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError(f"Blocked internal hostname: {host}")
+
+    try:
+        ipaddress.ip_address(host)
+        is_ip_literal = True
+    except ValueError:
+        is_ip_literal = False
+
+    if is_ip_literal:
+        if not _is_public_ip(host):
+            raise ValueError(f"Blocked non-public IP literal: {host}")
+        return parsed.geturl()
+
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    infos = await asyncio.to_thread(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM)
+    if not infos:
+        raise ValueError(f"Host did not resolve: {host}")
+    for info in infos:
+        resolved_ip = info[4][0]
+        if not _is_public_ip(resolved_ip):
+            raise ValueError(f"Blocked host resolving to non-public IP: {host} -> {resolved_ip}")
+
+    return parsed.geturl()
+
+
 async def _scrape_url_content(client: httpx.AsyncClient, url: str) -> str:
     try:
-        res = await client.get(
-            url,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; MarketBot/1.0)"},
-            follow_redirects=True,
-        )
-        if res.status_code != 200:
-            return ""
-        return clean_text_content(res.text)[:3000]
+        current_url = url
+        for _ in range(4):
+            safe_url = await _validate_public_http_url(current_url)
+            res = await client.get(
+                safe_url,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; MarketBot/1.0)"},
+                follow_redirects=False,
+            )
+            if res.status_code in (301, 302, 303, 307, 308):
+                location = res.headers.get("location")
+                if not location:
+                    return ""
+                current_url = urljoin(safe_url, location)
+                continue
+            if res.status_code != 200:
+                return ""
+            return clean_text_content(res.text)[:3000]
+        return ""
     except Exception as e:
-        logger.debug(f"Scrape failed {url}: {e}")
+        logger.debug(f"Scrape blocked/failed {url}: {e}")
         return ""
 
 
@@ -1049,8 +1111,10 @@ async def get_market_intelligence(
     # 2. Deterministic baseline extraction from retrieved sources
     metrics = extract_metrics_deterministic(context, role, location, senior_level)
 
-    # 3. Single search-grounded LLM structured extraction
-    llm_res = _llm_summary(role, location, context, active_provider, seniority=senior_level)
+    # 3. Single search-grounded LLM structured extraction (non-blocking)
+    llm_res = await asyncio.to_thread(
+        _llm_summary, role, location, context, active_provider, seniority=senior_level
+    )
     if hasattr(llm_res, "model_dump"):
         llm_res = llm_res.model_dump()
 

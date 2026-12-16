@@ -17,7 +17,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.activity import log_activity
 from app.core.cache import get_cached_response, set_cached_response
-from app.core.rate_limit import check_daily_limit, increment_usage
+from app.core.rate_limit import commit_daily_quota, release_daily_quota, reserve_daily_quota
 from app.core.search_engine import enrich_weeks_with_resources
 from app.modules.roadmap.models import CareerRoadmap
 from app.modules.roadmap.schemas import RoadmapRequest, RoadmapResponse, RoadmapWeek
@@ -125,9 +125,9 @@ async def generate_roadmap(
     current_user: Any,
     db: Session,
 ) -> RoadmapResponse:
+    reservation = reserve_daily_quota(current_user.id, "roadmap")
+    committed = False
     try:
-        check_daily_limit(current_user.id, "roadmap")
-
         target_role = body.target_role.strip()
         skill_gaps = [s.strip() for s in body.skill_gaps if s.strip()]
 
@@ -141,7 +141,7 @@ async def generate_roadmap(
         req_exp_level = getattr(body, "experience_level", "intermediate") or "intermediate"
         req_style = getattr(body, "learning_style", "balanced") or "balanced"
 
-        resume_analysis = await asyncio.to_thread(_get_latest_resume_content, db, current_user.id)
+        resume_analysis = _get_latest_resume_content(db, current_user.id)
         resume_hash = hashlib.sha256(json.dumps(resume_analysis, sort_keys=True).encode("utf-8")).hexdigest() if resume_analysis else "no_resume"
 
         gaps_key = "-".join(sorted(skill_gaps))
@@ -153,21 +153,20 @@ async def generate_roadmap(
                 w["experience_level"] = req_exp_level
                 steps_data.append(w)
 
-            roadmap_id = await asyncio.to_thread(
-                _save_cached_roadmap_record,
+            roadmap_id = _save_cached_roadmap_record(
                 db,
                 current_user.id,
                 target_role,
-                steps_data
+                steps_data,
             )
 
-            increment_usage(current_user.id, "roadmap")
-            await asyncio.to_thread(
-                log_activity,
+            commit_daily_quota(current_user.id, "roadmap", reservation)
+            committed = True
+            log_activity(
                 db,
                 current_user.id,
                 f"Generated Roadmap for {target_role} (Cached)",
-                "roadmap"
+                "roadmap",
             )
             return RoadmapResponse(id=roadmap_id, target_role=target_role, weeks=weeks_objs)
 
@@ -244,35 +243,33 @@ async def generate_roadmap(
                 w_dict["experience_level"] = req_exp_level
                 steps_data.append(w_dict)
 
-            roadmap_id = await asyncio.to_thread(
-                _save_new_roadmap_record,
+            roadmap_id = _save_new_roadmap_record(
                 db,
                 current_user.id,
                 target_role,
-                steps_data
+                steps_data,
             )
         except Exception as db_err:
             logger.error(f"Failed to save roadmap to DB for user {current_user.id}: {db_err}")
 
         if used_fallback:
             logger.warning("roadmap/generate used programmatic fallback — skipping cache write and quota increment.")
-            await asyncio.to_thread(
-                log_activity,
+            log_activity(
                 db,
                 current_user.id,
                 f"Generated Roadmap for {target_role} (Fallback)",
-                "roadmap"
+                "roadmap",
             )
         else:
             set_cached_response("roadmap_v7", [w.model_dump() for w in weeks_objs], target_role, gaps_key, body.provider, req_exp_level, req_style, resume_hash)
-            await asyncio.to_thread(
-                log_activity,
+            log_activity(
                 db,
                 current_user.id,
                 f"Generated Roadmap for {target_role}",
-                "roadmap"
+                "roadmap",
             )
-            increment_usage(current_user.id, "roadmap")
+            commit_daily_quota(current_user.id, "roadmap", reservation)
+            committed = True
 
         return RoadmapResponse(id=roadmap_id, target_role=target_role, weeks=weeks_objs)
     except HTTPException:
@@ -280,10 +277,13 @@ async def generate_roadmap(
     except Exception as e:
         logger.error(f"Error in generate_roadmap: {str(e)}")
         raise HTTPException(status_code=500, detail="An error occurred while generating the roadmap.")
+    finally:
+        if not committed:
+            release_daily_quota(current_user.id, "roadmap", reservation)
 
 
-async def get_history(current_user: Any, db: Session) -> Dict[str, Any]:
-    roadmaps = await asyncio.to_thread(_get_roadmap_history, db, current_user.id)
+def get_history(current_user: Any, db: Session) -> Dict[str, Any]:
+    roadmaps = _get_roadmap_history(db, current_user.id)
     return {
         "history": [
             {
@@ -299,27 +299,26 @@ async def get_history(current_user: Any, db: Session) -> Dict[str, Any]:
 get_roadmap_history = get_history
 
 
-async def delete_roadmap(roadmap_id: str, current_user: Any, db: Session) -> Dict[str, str]:
-    success = await asyncio.to_thread(_delete_roadmap_record, db, roadmap_id, current_user.id)
+def delete_roadmap(roadmap_id: str, current_user: Any, db: Session) -> Dict[str, str]:
+    success = _delete_roadmap_record(db, roadmap_id, current_user.id)
     if not success:
         raise HTTPException(status_code=404, detail="Roadmap not found")
     return {"message": "Roadmap deleted successfully"}
 
 
-async def toggle_week(
+def toggle_week(
     roadmap_id: str,
     week_number: int,
     completed: Optional[bool],
     current_user: Any,
     db: Session,
 ) -> Dict[str, Any]:
-    updated_steps = await asyncio.to_thread(
-        _toggle_week_record,
+    updated_steps = _toggle_week_record(
         db,
         roadmap_id,
         current_user.id,
         week_number,
-        completed
+        completed,
     )
 
     if updated_steps is None:

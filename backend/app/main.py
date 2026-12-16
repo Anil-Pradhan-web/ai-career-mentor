@@ -3,10 +3,12 @@ import datetime
 import os
 import time
 import traceback
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -62,6 +64,14 @@ def ensure_sqlite_db_ready(database_url: str, db_engine, app_env: str = "develop
         conn.execute(text("SELECT 1"))
 
 
+def _format_safe_database_url(database_url: str) -> str:
+    """Render database URL without leaking credentials in startup logs."""
+    try:
+        return make_url(database_url).render_as_string(hide_password=True)
+    except Exception:
+        return "<configured>"
+
+
 # ── Lifespan (startup/shutdown) ───────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -69,7 +79,7 @@ async def lifespan(app: FastAPI):
     logger.info("🚀 AI Career Mentor API starting...")
     logger.info(f"   Groq Model       : {settings.GROQ_MODEL}")
     logger.info(f"   Google Model     : {settings.GOOGLE_MODEL}")
-    logger.info(f"   Database         : {settings.DATABASE_URL}")
+    logger.info(f"   Database         : {_format_safe_database_url(settings.DATABASE_URL)}")
     logger.info(f"   API Keys         : {'✅ Configured' if settings.is_configured else '❌ MISSING — check .env!'}")
     logger.info(f"   Docs             : http://localhost:8000/docs")
     logger.info("=" * 50)
@@ -128,7 +138,7 @@ def create_app() -> FastAPI:
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            content={"detail": exc.errors()},
+            content={"detail": jsonable_encoder(exc.errors())},
         )
 
     @app.exception_handler(HTTPException)
@@ -155,25 +165,31 @@ def create_app() -> FastAPI:
     async def log_requests(request: Request, call_next):
         if request.method == "OPTIONS":
             return await call_next(request)
+        raw_req_id = (request.headers.get("x-request-id") or "").strip()
+        req_id = raw_req_id[:64] if raw_req_id else uuid.uuid4().hex[:12]
         start_time = time.time()
         origin = request.headers.get("origin", "No Origin")
-        logger.info(f"→ {request.method} {request.url.path} | Origin: {origin}")
+        logger.info(f"→ [{req_id}] {request.method} {request.url.path} | Origin: {origin}")
         try:
             response = await call_next(request)
-            logger.info(f"← {response.status_code} {request.url.path} ({time.time() - start_time:.3f}s)")
+            response.headers["X-Request-ID"] = req_id
+            logger.info(f"← [{req_id}] {response.status_code} {request.url.path} ({time.time() - start_time:.3f}s)")
             return response
         except HTTPException as http_exc:
-            logger.warning(f"← {http_exc.status_code} {request.url.path} ({time.time() - start_time:.3f}s) — {http_exc.detail}")
+            logger.warning(f"← [{req_id}] {http_exc.status_code} {request.url.path} ({time.time() - start_time:.3f}s) — {http_exc.detail}")
+            headers = dict(getattr(http_exc, "headers", None) or {})
+            headers["X-Request-ID"] = req_id
             return JSONResponse(
                 status_code=http_exc.status_code,
                 content={"detail": http_exc.detail},
-                headers=getattr(http_exc, "headers", None),
+                headers=headers,
             )
         except Exception as exc:
-            logger.error(f"✗ {request.url.path} — {str(exc)}\n{traceback.format_exc()}")
+            logger.error(f"✗ [{req_id}] {request.url.path} — {str(exc)}\n{traceback.format_exc()}")
             return JSONResponse(
                 status_code=500,
                 content={"detail": "An internal server error occurred. Please try again later."},
+                headers={"X-Request-ID": req_id},
             )
 
     # ── Rate Limiter Middleware ───────────────────────────────────────────────
@@ -258,7 +274,7 @@ def create_app() -> FastAPI:
             return JSONResponse(status_code=status_code, content=payload)
         return payload
 
-    @app.get("/ping", tags=["Health"])
+    @app.api_route("/ping", methods=["GET", "HEAD"], tags=["Health"])
     async def ping():
         """Lightweight keep-alive for Render free tier cron."""
         return {"pong": True}

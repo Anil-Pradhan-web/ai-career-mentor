@@ -16,13 +16,13 @@ router = APIRouter()
 
 
 @router.get("/config", summary="Returns dynamic configuration for all Wizards")
-async def get_market_config():
+def get_market_config():
     """Returns dynamic configuration for all Wizards (Market, Interview, Analysis)."""
     return service.get_config()
 
 
 @router.get("/history", summary="Fetch saved market intelligence history")
-async def get_market_history(
+def get_market_history(
     limit: int = Query(10, ge=1, le=50, description="Maximum number of saved market analyses to return"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -54,7 +54,7 @@ async def get_market_trends(
 
 
 @router.delete("/{analysis_id}", summary="Delete a saved market analysis")
-async def delete_market_analysis(
+def delete_market_analysis(
     analysis_id: str,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

@@ -9,7 +9,12 @@ from fastapi import HTTPException, WebSocket, status
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.rate_limit import get_usage, increment_usage
+from app.core.rate_limit import (
+    commit_daily_quota,
+    get_usage,
+    release_daily_quota,
+    reserve_daily_quota,
+)
 from app.core.voice.stt_engine import (
     AudioTooLargeError,
     InvalidAudioError,
@@ -137,47 +142,58 @@ async def transcribe_interview_audio(
 ) -> Dict[str, Any]:
     """Validate daily STT budget, transcribe voice clip in-memory, and meter only spoken clips."""
     uid = str(getattr(user_id, "id", user_id))
-    used_today = 0
-
-    if not settings.DEBUG:
-        used_today = get_usage(uid, "interview_stt")
-        if used_today >= DAILY_STT_CLIP_LIMIT:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=(
-                    f"Daily voice dictation limit reached ({DAILY_STT_CLIP_LIMIT} clips/day). "
-                    "Please type your answer or use browser live dictation."
-                ),
-            )
+    used_today = 0 if settings.DEBUG else get_usage(uid, "interview_stt")
+    limit_detail = (
+        f"Daily voice dictation limit reached ({DAILY_STT_CLIP_LIMIT} clips/day). "
+        "Please type your answer or use browser live dictation."
+    )
+    if not settings.DEBUG and used_today >= DAILY_STT_CLIP_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=limit_detail,
+        )
+    reservation = reserve_daily_quota(
+        uid,
+        "interview_stt",
+        limit=DAILY_STT_CLIP_LIMIT,
+        ttl_seconds=60,
+        limit_detail=limit_detail,
+    )
+    committed = False
 
     try:
-        result = await transcribe_audio_bytes(
-            audio_bytes=audio_bytes,
-            filename=filename,
-            content_type=content_type,
-            role=role,
-            company=company,
-        )
-    except AudioTooLargeError as exc:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(exc)) from exc
-    except UnsupportedAudioError as exc:
-        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)) from exc
-    except InvalidAudioError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    except STTUnavailableError as exc:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        try:
+            result = await transcribe_audio_bytes(
+                audio_bytes=audio_bytes,
+                filename=filename,
+                content_type=content_type,
+                role=role,
+                company=company,
+            )
+        except AudioTooLargeError as exc:
+            raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(exc)) from exc
+        except UnsupportedAudioError as exc:
+            raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)) from exc
+        except InvalidAudioError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except STTUnavailableError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
-    if result.get("text"):
-        if not settings.DEBUG:
-            used_today = increment_usage(uid, "interview_stt")
-        remaining = DAILY_STT_CLIP_LIMIT if settings.DEBUG else max(0, DAILY_STT_CLIP_LIMIT - used_today)
-    else:
-        remaining = DAILY_STT_CLIP_LIMIT if settings.DEBUG else max(0, DAILY_STT_CLIP_LIMIT - used_today)
+        if result.get("text"):
+            if not settings.DEBUG:
+                used_today = commit_daily_quota(uid, "interview_stt", reservation)
+                committed = True
+            remaining = DAILY_STT_CLIP_LIMIT if settings.DEBUG else max(0, DAILY_STT_CLIP_LIMIT - used_today)
+        else:
+            remaining = DAILY_STT_CLIP_LIMIT if settings.DEBUG else max(0, DAILY_STT_CLIP_LIMIT - used_today)
 
-    return {
-        **result,
-        "remaining_daily_clips": remaining,
-    }
+        return {
+            **result,
+            "remaining_daily_clips": remaining,
+        }
+    finally:
+        if not committed:
+            release_daily_quota(uid, "interview_stt", reservation)
 
 
 __all__ = [

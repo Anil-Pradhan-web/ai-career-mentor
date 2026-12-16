@@ -10,7 +10,7 @@ Tables:
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Column, DateTime, Float, ForeignKey, String, Text, Integer
+from sqlalchemy import JSON, Column, DateTime, Float, ForeignKey, Index, String, Text, Integer
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
@@ -32,6 +32,9 @@ def _uuid():
 # ── Resume ────────────────────────────────────────────────────────────────────
 class Resume(Base):
     __tablename__ = "resumes"
+    __table_args__ = (
+        Index("ix_resumes_user_uploaded", "user_id", "uploaded_at"),
+    )
 
     id              = Column(String, primary_key=True, default=_uuid)
     user_id         = Column(String, ForeignKey("users.id"), nullable=False)
@@ -49,6 +52,9 @@ class Resume(Base):
 # ── CareerRoadmap ─────────────────────────────────────────────────────────────
 class CareerRoadmap(Base):
     __tablename__ = "career_roadmaps"
+    __table_args__ = (
+        Index("ix_roadmaps_user_created", "user_id", "created_at"),
+    )
 
     id          = Column(String, primary_key=True, default=_uuid)
     user_id     = Column(String, ForeignKey("users.id"), nullable=False)
@@ -66,6 +72,9 @@ class CareerRoadmap(Base):
 # MarketAnalysis
 class MarketAnalysis(Base):
     __tablename__ = "market_analyses"
+    __table_args__ = (
+        Index("ix_market_user_created", "user_id", "created_at"),
+    )
 
     id          = Column(String, primary_key=True, default=_uuid)
     user_id     = Column(String, ForeignKey("users.id"), nullable=False)
@@ -83,6 +92,9 @@ class MarketAnalysis(Base):
 # InterviewSession
 class InterviewSession(Base):
     __tablename__ = "interview_sessions"
+    __table_args__ = (
+        Index("ix_interview_user_created", "user_id", "created_at"),
+    )
 
     id           = Column(String, primary_key=True, default=_uuid)
     user_id      = Column(String, ForeignKey("users.id"), nullable=False)

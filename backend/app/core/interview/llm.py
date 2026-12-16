@@ -9,6 +9,7 @@ from openai import AsyncOpenAI
 
 from app.core.config import settings
 from app.core.llm_config import LLMConfigManager, parse_model_candidates
+from app.core import provider_health
 
 
 _openai_clients: dict[tuple[str, str, str], AsyncOpenAI] = {}
@@ -44,17 +45,14 @@ def _get_openai_client(provider: str = "groq") -> AsyncOpenAI:
     return client
 
 
-# ── Provider rate-limit cooldowns (per-process, module-level) ────────────────
-_provider_cooldowns: dict[str, float] = {}
-
-
+# ── Provider rate-limit cooldowns (shared thread-safe breaker state) ─────────
 def _is_under_cooldown(provider: str) -> bool:
-    """True if a provider is resting due to a recent 429 rate-limit hit."""
-    return time.time() < _provider_cooldowns.get(provider, 0.0)
+    """True if a provider is resting due to a recent failure or 429 cooldown."""
+    return provider_health.is_provider_disabled(provider)
 
 
 def _apply_provider_cooldown(provider: str, seconds: float = 25.0) -> None:
-    _provider_cooldowns[provider] = time.time() + seconds
+    provider_health.apply_provider_cooldown(provider, seconds)
     logger.warning(f"[interview] Provider {provider} placed under {seconds}s cooldown (rate limit).")
 
 
@@ -183,6 +181,7 @@ async def _stream_llm_response(
                 if extra_body:
                     req_kwargs["extra_body"] = extra_body
                 stream = await client.chat.completions.create(**req_kwargs)
+                provider_health.record_provider_success(provider_name)
                 active_provider = provider_name
                 logger.info(f"Interview stream initiated with provider={active_provider}, model={model_name}")
                 break
@@ -316,7 +315,9 @@ async def _generate_json_non_stream(
                 start_t, end_t = text.find("{"), text.rfind("}")
                 if start_t != -1 and end_t > start_t:
                     text = text[start_t : end_t + 1]
-                return json.loads(text)
+                parsed = json.loads(text)
+                provider_health.record_provider_success(provider_name)
+                return parsed
             except Exception as e:
                 err_detail = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
                 logger.warning(f"[interview] generate_json failed {provider_name} ({model_name}): {err_detail}")

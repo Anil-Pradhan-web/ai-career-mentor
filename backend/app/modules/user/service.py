@@ -46,20 +46,20 @@ def get_user_dashboard_stats(
         return f"{dt.isoformat()}Z"
 
     # 1. Last Resume Analysis
-    resumes = (
+    last_resume = (
         db.query(Resume)
         .filter(Resume.user_id == current_user.id, Resume.parsed_content != None)
         .order_by(Resume.uploaded_at.desc())
-        .all()
+        .first()
     )
-    last_resume = resumes[0] if resumes else None
     resume_analysis = last_resume.parsed_content if last_resume else None
 
-    # 2. Roadmaps
+    # 2. Roadmaps (bounded to most recent 25 entries)
     roadmaps = (
         db.query(CareerRoadmap)
         .filter(CareerRoadmap.user_id == current_user.id)
         .order_by(CareerRoadmap.created_at.desc())
+        .limit(25)
         .all()
     )
     roadmap_history = [
@@ -72,27 +72,36 @@ def get_user_dashboard_stats(
         for r in roadmaps
     ]
 
-    # 2.5 Interviews
+    # 2.5 Interviews (project only lightweight summary columns; skip chat_history JSON)
     interviews = (
-        db.query(InterviewSession)
-        .filter(InterviewSession.user_id == current_user.id)
+        db.query(
+            InterviewSession.score,
+            InterviewSession.created_at,
+            InterviewSession.completed_at,
+        )
+        .filter(InterviewSession.user_id == current_user.id, InterviewSession.score != None)
         .order_by(InterviewSession.created_at.desc())
+        .limit(50)
         .all()
     )
     interview_history = [
         {
-            "score": i.score,
-            "created_at": iso_z(i.completed_at or i.created_at),
+            "score": score,
+            "created_at": iso_z(completed_at or created_at),
         }
-        for i in interviews
-        if i.score is not None
+        for score, created_at, completed_at in interviews
     ]
 
-    # 3. Single-pass ActivityLog aggregation for quotas, cooldowns, charts, and streak
+    # 3. Single-pass ActivityLog aggregation bounded to recent 365 days (max 500 rows)
+    activity_cutoff = now - timedelta(days=365)
     all_logs = (
         db.query(ActivityLog.feature, ActivityLog.action, ActivityLog.created_at)
-        .filter(ActivityLog.user_id == current_user.id)
+        .filter(
+            ActivityLog.user_id == current_user.id,
+            ActivityLog.created_at >= activity_cutoff,
+        )
         .order_by(ActivityLog.created_at.desc())
+        .limit(500)
         .all()
     )
 
@@ -157,14 +166,7 @@ def get_user_dashboard_stats(
         )
         monthly_activity.append({"week": f"W{week_idx + 1}", "actions": week_count})
 
-    # 4. Recent logs
-    recent_logs = (
-        db.query(ActivityLog)
-        .filter(ActivityLog.user_id == current_user.id)
-        .order_by(ActivityLog.created_at.desc())
-        .limit(5)
-        .all()
-    )
+    # 4. Recent logs (reuses top 5 already fetched from all_logs)
     color_map = {
         "resume": "#818cf8",
         "roadmap": "#34d399",
@@ -174,11 +176,11 @@ def get_user_dashboard_stats(
     }
     activity_log = [
         {
-            "label": log.action,
-            "time": iso_z(log.created_at) or "",
-            "color": color_map.get(log.feature, "#818cf8"),
+            "label": action,
+            "time": iso_z(created_at) or "",
+            "color": color_map.get(feature, "#818cf8"),
         }
-        for log in recent_logs
+        for feature, action, created_at in all_logs[:5]
     ]
 
     # 5. Streak calculation

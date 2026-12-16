@@ -29,13 +29,31 @@ def test_alembic_upgrade_head_creates_all_orm_tables(tmp_path, monkeypatch):
 
     engine = create_engine(fresh_url)
     try:
-        migrated_tables = set(inspect(engine).get_table_names())
+        migrated_inspector = inspect(engine)
+        migrated_tables = set(migrated_inspector.get_table_names())
+        expected_composite_indexes = {
+            "resumes": "ix_resumes_user_uploaded",
+            "career_roadmaps": "ix_roadmaps_user_created",
+            "market_analyses": "ix_market_user_created",
+            "interview_sessions": "ix_interview_user_created",
+            "activity_logs": "ix_activity_user_created",
+        }
+        actual_indexes = {
+            table: {idx["name"] for idx in migrated_inspector.get_indexes(table)}
+            for table in expected_composite_indexes
+            if table in migrated_tables
+        }
     finally:
         engine.dispose()
 
     expected_orm_tables = set(Base.metadata.tables.keys())
     missing = expected_orm_tables - migrated_tables
     assert not missing, f"Alembic upgrade head missed ORM tables: {missing}"
+
+    for table, expected_idx in expected_composite_indexes.items():
+        assert expected_idx in actual_indexes.get(table, set()), (
+            f"Missing composite index {expected_idx} on {table}"
+        )
 
 
 def test_production_settings_validation_and_postgres_normalization():
