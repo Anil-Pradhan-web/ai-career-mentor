@@ -225,17 +225,17 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    A[PDF upload] --> B{Size + structure<br/>validation}
-    B -->|reject| R4[4xx, no quota spent]
-    B --> C[Text extraction]
-    C --> D[PII redaction]
-    D --> H{SHA-256 cache hit?}
-    H -->|yes| RC[Cached analysis<br/>quota committed]
-    H -->|no| E[Deterministic ATS engine]
-    E --> F[LLM calibrated against<br/>the ATS baseline]
-    F --> G{Fallback used?}
-    G -->|no| OK[Persist + cache<br/>+ commit quota]
-    G -->|yes| FB[Persist, skip cache,<br/>skip quota commit]
+    A["PDF upload"] --> B{"Size + structure<br/>validation"}
+    B -->|reject| R4["4xx, no quota spent"]
+    B --> C["Text extraction"]
+    C --> D["PII redaction"]
+    D --> H{"SHA-256 cache hit?"}
+    H -->|yes| RC["Cached analysis<br/>quota committed"]
+    H -->|no| E["Deterministic ATS engine"]
+    E --> F["LLM calibrated against<br/>the ATS baseline"]
+    F --> G{"Fallback used?"}
+    G -->|no| OK["Persist + cache<br/>+ commit quota"]
+    G -->|yes| FB["Persist, skip cache,<br/>skip quota commit"]
 ```
 
 The `_is_fallback` branch is explicit in code: `analysis.pop("_is_fallback")` gates both the cache write and `commit_daily_quota` (`backend/app/modules/resume/service.py:598-608`), and the reservation is released in `finally` for every other exit path (`:616-618`).
