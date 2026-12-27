@@ -208,10 +208,14 @@ ai-career-mentor/
 │   │   ├── agents/registry.py # AI provider calls and failover
 │   │   └── models/            # Database models
 │   ├── alembic/               # Database migrations
-│   └── tests/                 # Unit, accuracy, and end-to-end tests
+│   ├── tests/                 # Unit, accuracy, and end-to-end tests
+│   └── Dockerfile             # Backend container (Python 3.13, non-root, single worker)
 ├── frontend/
-│   └── src/                   # Pages, components, API services
+│   ├── src/                   # Pages, components, API services
+│   ├── Dockerfile             # Multi-stage Vite build → Nginx
+│   └── nginx.conf             # SPA fallback and security headers
 ├── .github/workflows/ci.yml   # CI pipeline
+├── docker-compose.yml         # Local stack: Postgres 16, Redis 7, backend, frontend
 └── README.md
 ```
 
@@ -280,6 +284,28 @@ On Windows, `start.bat` launches both servers.
 export DATABASE_URL="postgresql://user:pass@localhost:5432/ai_career_mentor"
 cd backend && alembic upgrade head
 ```
+
+### Run with Docker Compose (optional)
+
+Runs PostgreSQL 16 and Redis 7 (internal-only), the FastAPI backend (`APP_ENV=production`, applies Alembic migrations on startup, single worker), and the React/Nginx frontend.
+
+1. Ensure `backend/.env` exists with a non-default `SECRET_KEY` and at least one AI key (`GROQ_API_KEY` or `GOOGLE_API_KEY`).
+2. Start the stack from the repo root:
+
+```bash
+docker compose up --build -d
+```
+
+3. Verify the services:
+
+```bash
+docker compose ps
+curl http://localhost:8000/health
+```
+
+App: http://localhost:3000 · API docs: http://localhost:8000/docs · Stop: `docker compose down` (`docker compose down -v` also removes DB/Redis volumes).
+
+> Pass `VITE_GOOGLE_CLIENT_ID` via the shell or a root `.env` file before building if you need Google sign-in in Docker.
 
 ---
 
@@ -362,7 +388,7 @@ An honest list of what is **not** built yet:
 | No AI quality evaluation | There is no labeled dataset, so claims like "accurate" are untested |
 | Two separate AI gateways (sync and async) | Retry rules can drift between them |
 | Long tasks run inside the web request | Resume and roadmap generation can take a while, with no job queue |
-| No Dockerfile | Backend deployment is not captured as code |
+| No deployment IaC or Docker CI check | Local Dockerfiles and `docker-compose.yml` are included, but Render config and CI image builds are not automated yet |
 | No role-based access control | Users are either logged in or not |
 | Tokens are stored in browser `localStorage` | Readable by scripts on the page if XSS ever occurs |
 | No frontend tests | Only a type check and a build |
@@ -377,7 +403,7 @@ An honest list of what is **not** built yet:
 3. **Scale:** background jobs for long tasks; move interview state to Redis.
 4. **One AI gateway:** merge the two provider clients into one async client.
 5. **Security hardening:** exact CORS allowlist, cookie-based refresh tokens, role support.
-6. **Deployment:** Dockerfile, deployment config, `pip-audit` in CI.
+6. **Deployment:** `render.yaml` / deployment config, Docker build check and `pip-audit` in CI.
 7. **Local model option:** optional small open model so the app works without cloud keys.
 
 ---
