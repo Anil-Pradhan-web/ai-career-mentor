@@ -208,6 +208,8 @@ ai-career-mentor/
 │   │   ├── agents/registry.py # AI provider calls and failover
 │   │   └── models/            # Database models
 │   ├── alembic/               # Database migrations
+│   ├── scripts/
+│   │   └── bench_redis_concurrency.py  # Atomic quota concurrency benchmark
 │   ├── tests/                 # Unit, accuracy, and end-to-end tests
 │   └── Dockerfile             # Backend container (Python 3.13, non-root, single worker)
 ├── frontend/
@@ -352,6 +354,36 @@ npm run build
 1. **Backend:** dependency check, syntax lint, full pytest suite.
 2. **Postgres migrations:** applies all Alembic migrations on a real Postgres 16 database, then boots the app and checks `/ping` and `/health`.
 3. **Frontend:** type check, production build, `npm audit` for high-severity issues.
+
+### Concurrency test (atomic quota)
+
+Run synchronized multi-threaded bursts against real Redis (using `REDIS_URL` from `backend/.env`) or the offline in-memory fallback:
+
+```bash
+cd backend
+python scripts/bench_redis_concurrency.py --mode memory   # offline fallback
+python scripts/bench_redis_concurrency.py                 # real Redis (uses APP_ENV=staging)
+python scripts/bench_redis_concurrency.py --use-certifi   # Windows with stale OS root CAs
+```
+
+The script uses run-scoped temporary keys (`bench-<run_id>-*`), deletes only its own keys in `finally`, never runs `FLUSHDB`/`FLUSHALL`, and never prints `REDIS_URL`.
+
+**Recorded runs (Dec 28, 2026):**
+
+| Mode | Scenario | Result | Total / Median Call |
+|---|---|---|---|
+| **In-memory fallback** (`--mode memory`) | `same_user n=25 / 50 / 100, limit=1` | `1` allowed, `24 / 49 / 99` blocked (`429`), **`0` overruns** | `5.0 / 7.3 / 14.9 ms` total |
+| **In-memory fallback** | `same_user n=25, limit=5` · `commit n=25, limit=1` · `multi_user n=20` | `5` allowed · `1` committed · `20` allowed, **`0` overruns** | `3.5 / 53.6 / 5.1 ms` total |
+| **Real Upstash Redis** (TLSv1.3, `PING 130.2 ms`) | `same_user n=50, limit=1` | **`1` allowed, `49` blocked (`429`), `redis_zcard=1`, `0` overruns** | `6,338.3 ms` cold burst |
+| **Real Upstash Redis** (warm pool) | `same_user n=25, limit=5` | **`5` allowed, `20` blocked (`429`), `redis_zcard=5`, `0` overruns** | `155.7 ms` (`131.0 ms` med) |
+| **Real Upstash Redis** (warm pool) | `same_user_commit n=25, limit=1` | **`1` committed (`final_used=1`), `24` blocked, `0` overruns** | `470.1 ms` |
+| **Real Upstash Redis** (warm pool) | `multi_user n=20, limit=1` | **`20` allowed, `0` blocked, `0` errors** | `153.4 ms` (`143.0 ms` med) |
+| **Real Upstash Redis** (cold-burst partial timeout) | `same_user n=25, limit=1` | `allowed=2, blocked=23` (**`overrun=1`** — 1 thread hit Redis, 24 timed out to in-memory) | `12,079.7 ms` |
+
+**Honest findings from this test:**
+- When Redis is healthy, `_ATOMIC_RESERVE_LUA` prevents concurrent overruns (confirmed on `n=50, limit=1` and `n=25, limit=5`, plus an earlier clean `n=25, limit=1` run at `3,344.1 ms`).
+- During a **partial Redis timeout** (e.g., cold TLS handshake saturation), failing over from Redis to per-process memory can split-brain and allow **+1 extra request** (`overrun=1`) — an availability-over-strict-consistency trade-off unless quotas fail closed (`503`).
+- `commit_daily_quota()` currently runs `release_daily_quota()` (`ZREM`) and `increment_usage()` (`INCR`) as two separate Redis calls rather than one combined Lua script.
 
 > The tests check structure and behavior. They do **not** measure the quality of AI answers (see limitations).
 
