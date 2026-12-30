@@ -62,7 +62,7 @@ It also has a LinkedIn helper (headlines, About section) and a dashboard with st
 ## Demo
 
 <!-- Keep your existing demo video link here -->
-https://github.com/user-attachments/assets/e9550f19-c7a6-43ed-9a7d-b0072e11d61e
+
 
 **Try it live:** https://ai-career-mentor-anil.vercel.app
 
