@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Anil-Pradhan-web/ai-career-mentor/security/advisories/new
+    about: Please report security issues privately, not as public issues.
+  - name: Contributing guide
+    url: https://github.com/Anil-Pradhan-web/ai-career-mentor/blob/main/CONTRIBUTING.md
+    about: Setup instructions, coding guidelines, and pull request process.
+  - name: Questions and setup help
+    url: https://github.com/Anil-Pradhan-web/ai-career-mentor/discussions
+    about: Ask questions or share ideas in Discussions.

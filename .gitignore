@@ -101,6 +101,7 @@ chroma_db/
 frontend/.next/
 frontend/out/
 frontend/.env*
+!frontend/.env.example
 frontend/*.tsbuildinfo
 
 # ─────────────────────────────────────────────────────

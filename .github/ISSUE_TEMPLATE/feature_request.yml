@@ -1,0 +1,53 @@
+name: Feature request
+description: Suggest an idea, improvement, or roadmap item.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement! For large changes, please describe the
+        problem first so we can discuss the approach before implementation.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the current limitation or pain point.
+      placeholder: "As a user, I can't ..."
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: What would you like to happen? Keep it concrete.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any other approaches you thought about.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - resume
+        - roadmap
+        - market
+        - interview
+        - linkedin
+        - auth / user / dashboard
+        - frontend / UI
+        - backend / infra / CI
+        - documentation
+        - not sure
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to open a pull request for this

@@ -13,8 +13,10 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-DC382D?logo=redis&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Contributions Welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[Live Demo](https://ai-career-mentor-anil.vercel.app) · [API Docs](https://ai-career-mentor-anil.onrender.com/docs) · [Demo Video](#demo) · [Known Limitations](#known-limitations)
+[Live Demo](https://ai-career-mentor-anil.vercel.app) · [API Docs](https://ai-career-mentor-anil.onrender.com/docs) · [Demo Video](#demo) · [Contributing](CONTRIBUTING.md) · [Known Limitations](#known-limitations)
 
 </div>
 
@@ -35,7 +37,8 @@
 11. [Security and reliability](#security-and-reliability)
 12. [Known limitations](#known-limitations)
 13. [Roadmap](#roadmap)
-14. [Author and license](#author-and-license)
+14. [Contributing](#contributing)
+15. [Author and license](#author-and-license)
 
 ---
 
@@ -53,9 +56,6 @@ AI Career Mentor helps with all four in one app:
 | 4. Interview | Start a mock interview | A spoken, 6-round interview with a final scorecard |
 
 It also has a LinkedIn helper (headlines, About section) and a dashboard with streaks and usage.
-
-> **Screenshots:** add 3-4 images here (resume result, interview page, dashboard).
-> Example: `![Resume analysis](docs/images/resume.png)`
 
 ---
 
@@ -220,7 +220,10 @@ ai-career-mentor/
 │   ├── src/                   # Pages, components, API services
 │   ├── Dockerfile             # Multi-stage Vite build → Nginx
 │   └── nginx.conf             # SPA fallback and security headers
+├── docs/ARCHITECTURE.md       # Contributor-oriented architecture notes
 ├── .github/workflows/ci.yml   # CI pipeline
+├── CONTRIBUTING.md            # Setup, guidelines, and PR process
+├── SECURITY.md                # Vulnerability reporting policy
 ├── docker-compose.yml         # Local stack: Postgres 16, Redis 7, backend, frontend
 └── README.md
 ```
@@ -444,8 +447,25 @@ An honest list of what is **not** built yet:
 
 ---
 
+## Contributing
+
+Contributions are welcome — bug fixes, features, tests, docs, and UI polish.
+
+- Read the [Contributing guide](CONTRIBUTING.md) for setup, checks, and PR rules.
+- Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+- Look for [`good first issue`](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/good%20first%20issue) or [`help wanted`](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/help%20wanted) issues, or pick something from the [Roadmap](#roadmap) / [Known limitations](#known-limitations).
+- Report bugs and request features with the [issue templates](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/new/choose).
+- Report security issues privately as described in [SECURITY.md](SECURITY.md) — please do not open a public issue.
+- New to the codebase? Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+By contributing, you agree that your contributions are licensed under the
+[MIT License](LICENSE).
+
+---
+
 ## Author and license
 
 Built by **[Anil Pradhan](https://github.com/Anil-Pradhan-web)**, B.Tech CSE student at ITER, SOA University, Bhubaneswar.
 
-License: proprietary. See [`LICENSE`](LICENSE). © 2026 Anil Pradhan. All rights reserved.
+License: [MIT](LICENSE) © 2026 Anil Pradhan. You are free to use, modify, and
+distribute this project, including commercially, with attribution.
