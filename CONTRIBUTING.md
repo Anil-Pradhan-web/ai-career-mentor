@@ -1,4 +1,10 @@
-# Contributing to AI Career Mentor
+# 🤝 Contributing to AI Career Mentor
+
+<div align="center">
+
+[README](README.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Architecture](docs/ARCHITECTURE.md) · [MIT License](LICENSE)
+
+</div>
 
 Thanks for taking the time to contribute! This project is open source under the
 [MIT License](LICENSE), and contributions of every size are welcome — bug
@@ -6,6 +12,9 @@ reports, docs fixes, tests, UI polish, and features.
 
 By participating, you agree to follow our
 [Code of Conduct](CODE_OF_CONDUCT.md).
+
+> [!TIP]
+> **First contribution?** Pick a [`good first issue`](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/good%20first%20issue) or [`help wanted`](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/help%20wanted) issue, or scan the [Good first issues](#good-first-issues) list below. Comment on the issue before starting so we can avoid duplicate work.
 
 ---
 
@@ -119,6 +128,9 @@ npm run build
 
 Never commit real API keys, `.env` files, `dev.db`, or secrets. `.env.example`
 files must contain placeholders only.
+
+> [!CAUTION]
+> If you accidentally committed a secret, rotate the key immediately and follow [SECURITY.md](SECURITY.md). Do not just delete it in a follow-up commit.
 
 ---
 

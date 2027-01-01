@@ -1,4 +1,10 @@
-# Security Policy
+# 🛡 Security Policy
+
+<div align="center">
+
+[README](README.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [MIT License](LICENSE)
+
+</div>
 
 ## Supported versions
 
@@ -7,7 +13,9 @@ against the latest `main` before reporting an issue.
 
 ## Reporting a vulnerability
 
-**Please do not open a public GitHub issue for security vulnerabilities.**
+> [!IMPORTANT]
+> **Please do not open a public GitHub issue for security vulnerabilities.**
+> Report it privately so it can be fixed before disclosure.
 
 Preferred channel: use GitHub's private vulnerability reporting on this
 repository:

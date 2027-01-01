@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/banner.svg" alt="AI Career Mentor — deterministic-first career intelligence" width="100%" />
+
 # AI Career Mentor
 
 **An AI-powered career coach for developers: resume scoring, job-market insights, a learning roadmap, and voice mock interviews.**
@@ -7,38 +9,75 @@
 *Rule-based code produces the numbers. The AI writes the explanations.*
 
 [![CI](https://github.com/Anil-Pradhan-web/ai-career-mentor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Anil-Pradhan-web/ai-career-mentor/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
-![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
-![Redis](https://img.shields.io/badge/Redis-DC382D?logo=redis&logoColor=white)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Contributions Welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg)](CONTRIBUTING.md)
+![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis&logoColor=white)
 
-[Live Demo](https://ai-career-mentor-anil.vercel.app) · [API Docs](https://ai-career-mentor-anil.onrender.com/docs) · [Demo Video](#demo) · [Contributing](CONTRIBUTING.md) · [Known Limitations](#known-limitations)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)](CONTRIBUTING.md)
+[![GitHub stars](https://img.shields.io/github/stars/Anil-Pradhan-web/ai-career-mentor?style=flat-square&logo=github)](https://github.com/Anil-Pradhan-web/ai-career-mentor/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/Anil-Pradhan-web/ai-career-mentor?style=flat-square&logo=github)](https://github.com/Anil-Pradhan-web/ai-career-mentor/forks)
+[![Open issues](https://img.shields.io/github/issues/Anil-Pradhan-web/ai-career-mentor?style=flat-square&logo=github)](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues)
+
+[Live Demo](https://ai-career-mentor-anil.vercel.app) · [API Docs](https://ai-career-mentor-anil.onrender.com/docs) · [Demo Video](#demo) · [Contributing](CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [Known Limitations](#known-limitations)
 
 </div>
 
 ---
 
+<table>
+<tr>
+<td width="25%" valign="top">
+
+**🚀 Try it**
+- [Live demo](https://ai-career-mentor-anil.vercel.app)
+- [Swagger API docs](https://ai-career-mentor-anil.onrender.com/docs)
+
+</td>
+<td width="25%" valign="top">
+
+**🧑‍💻 Contribute**
+- [Contributing guide](CONTRIBUTING.md)
+- [Good first issues](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/good%20first%20issue)
+- [Discussions](https://github.com/Anil-Pradhan-web/ai-career-mentor/discussions)
+
+</td>
+<td width="25%" valign="top">
+
+**🏗 Understand**
+- [Architecture notes](docs/ARCHITECTURE.md)
+- [How it works](#how-it-works)
+- [Project structure](#project-structure)
+
+</td>
+<td width="25%" valign="top">
+
+**🐛 Report**
+- [Issue templates](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/new/choose)
+- [Open issues](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues)
+- [Security policy](SECURITY.md)
+
+</td>
+</tr>
+</table>
+
+---
+
 ## Table of Contents
 
-1. [What is this?](#what-is-this)
-2. [Demo](#demo)
-3. [Features](#features)
-4. [Why this is not just an API wrapper](#why-this-is-not-just-an-api-wrapper)
-5. [How it works](#how-it-works)
-6. [Tech stack](#tech-stack)
-7. [Project structure](#project-structure)
-8. [Getting started](#getting-started)
-9. [Configuration](#configuration)
-10. [Running tests](#running-tests)
-11. [Security and reliability](#security-and-reliability)
-12. [Known limitations](#known-limitations)
-13. [Roadmap](#roadmap)
-14. [Contributing](#contributing)
-15. [Author and license](#author-and-license)
+| | |
+|---|---|
+| [✨ What is this?](#what-is-this) | [🧪 Running tests](#running-tests) |
+| [🎬 Demo](#demo) | [🛡 Security and reliability](#security-and-reliability) |
+| [🧩 Features](#features) | [⚠️ Known limitations](#known-limitations) |
+| [💡 Why this is not just an API wrapper](#why-this-is-not-just-an-api-wrapper) | [🗺 Roadmap](#roadmap) |
+| [⚙️ How it works](#how-it-works) | [🤝 Contributing](#contributing) |
+| [🛠 Tech stack](#tech-stack) | [📄 Author and license](#author-and-license) |
+| [📁 Project structure](#project-structure) | [⚡ Getting started](#getting-started) |
+| [🔧 Configuration](#configuration) | |
 
 ---
 
@@ -61,44 +100,53 @@ It also has a LinkedIn helper (headlines, About section) and a dashboard with st
 
 ## Demo
 
-<!-- Keep your existing demo video link here -->
+<div align="center">
 
+[![AI Career Mentor landing page](assets/screenshots/demo-landing.png)](https://ai-career-mentor-anil.vercel.app)
 
 https://github.com/user-attachments/assets/76b07d1a-7580-46df-9bae-e712099e7832
 
+**Try it live:** [ai-career-mentor-anil.vercel.app](https://ai-career-mentor-anil.vercel.app)
 
-
-**Try it live:** https://ai-career-mentor-anil.vercel.app
+</div>
 
 ---
 
 ## Features
 
 ### Resume analyzer
+
+> 🧾 **Upload a PDF → ATS score out of 100, missing skills, and a recruiter pitch.**
+
 - Upload a PDF (up to 5 MB).
 - Scoring is done by **code, not by the AI**: keywords, achievements, action verbs, and formatting add up to 100 points.
 - The AI then explains the result, but it has to stay consistent with the computed score.
 - Results are cached for 7 days, so the same resume gives the same answer.
 
 ### 8-week roadmap
+
 - Turns your skill gaps into a week-by-week plan with mini-projects.
 - Each week links to learning resources, and the links are checked to see whether they still work.
 
 ### Market intelligence
+
 - Searches the web for the role you choose (via Tavily).
 - Salaries, companies, and skills are **extracted by code** from the pages found.
 - If no reliable live data is found, the app says so instead of inventing numbers.
 
 ### Voice mock interview
+
 - Six rounds: introduction, CS fundamentals, coding challenge, resume project discussion, design question, company fit.
 - Speak your answers (speech-to-text) and hear the interviewer (text-to-speech).
 - Every answer is scored privately, and the interviewer adapts with hints and follow-ups.
 - You get a final scorecard at the end.
 
 ### LinkedIn helper
+
 - Headline options and an About section based on your resume and target role.
 
 ### Dashboard
+
 - Streaks, weekly activity, and your daily usage limits.
 
 ---
@@ -116,7 +164,8 @@ Many AI apps send your input to a model and print the answer. This project tries
 | Users spam the expensive endpoints | Atomic daily quotas in Redis, plus IP rate limits |
 | Uploaded files are untrusted | File type checks, size limits, PII redaction, and SSRF protection on fetched URLs |
 
-The honest summary: **the AI is a replaceable part**. With no model available, the app still returns a calibrated resume score and degrades gracefully elsewhere. A fully offline mode is not built yet (see [Known limitations](#known-limitations)).
+> [!NOTE]
+> **The honest summary: the AI is a replaceable part.** With no model available, the app still returns a calibrated resume score and degrades gracefully elsewhere. A fully offline mode is not built yet (see [Known limitations](#known-limitations)).
 
 ---
 
@@ -134,6 +183,15 @@ flowchart LR
     Backend --> Gemini["Gemini: failover"]
     Backend --> Tavily["Tavily: web search"]
     Backend --> TTS["Edge-TTS: text-to-speech"]
+
+    classDef client fill:#0ea5e9,stroke:#0369a1,color:#fff
+    classDef server fill:#6366f1,stroke:#4338ca,color:#fff
+    classDef data fill:#10b981,stroke:#047857,color:#fff
+    classDef ai fill:#f59e0b,stroke:#b45309,color:#fff
+    class User,Frontend client
+    class Backend server
+    class DB,Redis data
+    class Groq,Gemini,Tavily,TTS ai
 ```
 
 ### Resume analysis flow
@@ -148,6 +206,13 @@ flowchart LR
     E -->|No| G["Score with code (ATS engine)"]
     G --> H["AI explains the result"]
     H --> I["Save and cache"]
+
+    classDef step fill:#1e293b,stroke:#475569,color:#e2e8f0
+    classDef decision fill:#7c3aed,stroke:#5b21b6,color:#fff
+    classDef done fill:#059669,stroke:#047857,color:#fff
+    class A,B,C,D,G,H step
+    class E decision
+    class F,I done
 ```
 
 ### Interview flow
@@ -155,6 +220,11 @@ flowchart LR
 ```mermaid
 flowchart LR
     Q1["1. Intro"] --> Q2["2. CS basics"] --> Q3["3. Coding"] --> Q4["4. Your project"] --> Q5["5. Design"] --> Q6["6. Company fit"] --> FB["Scorecard"]
+
+    classDef round fill:#1e293b,stroke:#38bdf8,color:#e2e8f0
+    classDef final fill:#f59e0b,stroke:#b45309,color:#fff
+    class Q1,Q2,Q3,Q4,Q5,Q6 round
+    class FB final
 ```
 
 For each answer: the backend scores it privately, picks the next step (hint, follow-up, or move on), generates the next question, checks it is safe to say out loud, and streams it back as text and audio.
@@ -162,28 +232,30 @@ For each answer: the backend scores it privately, picks the next step (hint, fol
 ### Provider failover
 
 If the primary AI provider fails or is rate-limited, the backend:
+
 1. Tries the next model from the same provider.
 2. Switches to the second provider (Groq to Gemini).
 3. Falls back to a rule-based answer if everything fails.
 
-Providers that keep failing are skipped for a cooling-off period (a "circuit breaker").
+> [!TIP]
+> Providers that keep failing are skipped for a cooling-off period (a "circuit breaker").
 
 ---
 
 ## Tech stack
 
-| Area | Technology |
+| 🧩 Area | Technology |
 |---|---|
-| Backend | Python 3.13, FastAPI, Uvicorn, Pydantic v2 |
-| Database | PostgreSQL 16 (Neon), SQLAlchemy 2.0, Alembic migrations (SQLite for local dev) |
-| Cache and quotas | Redis (Upstash) with in-memory fallback |
-| AI providers | Groq (chat, Whisper speech-to-text, Orpheus voice), Google Gemini |
-| Search | Tavily (market data), DuckDuckGo (learning resources) |
-| Voice | Edge-TTS, Groq Whisper |
-| Auth | JWT access and refresh tokens, Google OAuth, bcrypt |
-| Frontend | React 18, TypeScript (strict), Vite, Tailwind CSS, Monaco editor |
-| Hosting | Vercel (frontend), Render (backend), Neon (database), Upstash (Redis) |
-| CI | GitHub Actions: tests, Postgres migration check, frontend build |
+| **Backend** | Python 3.13, FastAPI, Uvicorn, Pydantic v2 |
+| **Database** | PostgreSQL 16 (Neon), SQLAlchemy 2.0, Alembic migrations (SQLite for local dev) |
+| **Cache and quotas** | Redis (Upstash) with in-memory fallback |
+| **AI providers** | Groq (chat, Whisper speech-to-text, Orpheus voice), Google Gemini |
+| **Search** | Tavily (market data), DuckDuckGo (learning resources) |
+| **Voice** | Edge-TTS, Groq Whisper |
+| **Auth** | JWT access and refresh tokens, Google OAuth, bcrypt |
+| **Frontend** | React 18, TypeScript (strict), Vite, Tailwind CSS, Monaco editor |
+| **Hosting** | Vercel (frontend), Render (backend), Neon (database), Upstash (Redis) |
+| **CI** | GitHub Actions: tests, Postgres migration check, frontend build |
 
 ---
 
@@ -228,15 +300,20 @@ ai-career-mentor/
 └── README.md
 ```
 
+> [!TIP]
+> New to the codebase? Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — it maps every major folder and explains the invariants to preserve.
+
 ---
 
 ## Getting started
 
 ### Prerequisites
-- Python 3.13+
-- Node.js 22+
-- At least one AI key: `GROQ_API_KEY` or `GOOGLE_API_KEY`
-- PostgreSQL and Redis are **optional** locally (SQLite and in-memory fallbacks work)
+
+> [!IMPORTANT]
+> - Python 3.13+
+> - Node.js 22+
+> - At least one AI key: `GROQ_API_KEY` or `GOOGLE_API_KEY`
+> - PostgreSQL and Redis are **optional** locally (SQLite and in-memory fallbacks work)
 
 ### 1. Clone
 
@@ -256,7 +333,8 @@ cp .env.example .env               # then add your keys (see Configuration)
 uvicorn app.main:app --reload --port 8000
 ```
 
-On Windows, set `PYTHONPATH=.` first if you get import errors.
+> [!NOTE]
+> On Windows, set `PYTHONPATH=.` first if you get import errors.
 
 ### 3. Frontend
 
@@ -265,7 +343,7 @@ cd frontend
 npm ci
 ```
 
-Create `frontend/.env.local`:
+Create `frontend/.env.local` (or copy `frontend/.env.example`):
 
 ```bash
 VITE_API_URL=http://localhost:8000
@@ -314,6 +392,7 @@ curl http://localhost:8000/health
 
 App: http://localhost:3000 · API docs: http://localhost:8000/docs · Stop: `docker compose down` (`docker compose down -v` also removes DB/Redis volumes).
 
+> [!NOTE]
 > Pass `VITE_GOOGLE_CLIENT_ID` via the shell or a root `.env` file before building if you need Google sign-in in Docker.
 
 ---
@@ -334,8 +413,10 @@ Set these in `backend/.env`:
 | `REDIS_URL` | Recommended | Without it, quotas and cache are per-process only |
 | `CORS_ORIGINS` | Yes | Comma-separated allowed frontend origins |
 
-> **Tip:** with `APP_ENV=development`, daily quotas are bypassed to make testing easier. Use `APP_ENV=test` to try the quota logic locally.
+> [!TIP]
+> With `APP_ENV=development`, daily quotas are bypassed to make testing easier. Use `APP_ENV=test` to try the quota logic locally.
 
+> [!CAUTION]
 > **Never commit `.env` files or real keys.** If a key was ever committed or logged, rotate it.
 
 ---
@@ -358,9 +439,15 @@ npm run build
 **Current status:** 170 test functions (196 test cases with parameters), all passing at the time of writing. Update this number whenever it changes.
 
 **What CI runs** (3 jobs):
-1. **Backend:** dependency check, syntax lint, full pytest suite.
-2. **Postgres migrations:** applies all Alembic migrations on a real Postgres 16 database, then boots the app and checks `/ping` and `/health`.
-3. **Frontend:** type check, production build, `npm audit` for high-severity issues.
+
+| Job | What it checks |
+|---|---|
+| 🐍 **Backend** | dependency check, syntax lint, full pytest suite |
+| 🐘 **Postgres migrations** | applies all Alembic migrations on a real Postgres 16 database, then boots the app and checks `/ping` and `/health` |
+| ⚛️ **Frontend** | type check, production build, `npm audit` for high-severity issues |
+
+<details>
+<summary><b>🔬 Concurrency test (atomic quota) — commands, recorded runs, and honest findings</b></summary>
 
 ### Concurrency test (atomic quota)
 
@@ -388,17 +475,21 @@ The script uses run-scoped temporary keys (`bench-<run_id>-*`), deletes only its
 | **Real Upstash Redis** (cold-burst partial timeout) | `same_user n=25, limit=1` | `allowed=2, blocked=23` (**`overrun=1`** — 1 thread hit Redis, 24 timed out to in-memory) | `12,079.7 ms` |
 
 **Honest findings from this test:**
+
 - When Redis is healthy, `_ATOMIC_RESERVE_LUA` prevents concurrent overruns (confirmed on `n=50, limit=1` and `n=25, limit=5`, plus an earlier clean `n=25, limit=1` run at `3,344.1 ms`).
 - During a **partial Redis timeout** (e.g., cold TLS handshake saturation), failing over from Redis to per-process memory can split-brain and allow **+1 extra request** (`overrun=1`) — an availability-over-strict-consistency trade-off unless quotas fail closed (`503`).
 - `commit_daily_quota()` currently runs `release_daily_quota()` (`ZREM`) and `increment_usage()` (`INCR`) as two separate Redis calls rather than one combined Lua script.
 
 > The tests check structure and behavior. They do **not** measure the quality of AI answers (see limitations).
 
+</details>
+
 ---
 
 ## Security and reliability
 
 ### Security
+
 - Passwords hashed with bcrypt; JWT access and refresh tokens with separate lifetimes.
 - Refresh tokens are single-use and can be revoked (logout invalidates them).
 - Every history query is filtered by the logged-in user's ID.
@@ -409,10 +500,14 @@ The script uses run-scoped temporary keys (`bench-<run_id>-*`), deletes only its
 - Production refuses to start with a default secret or SQLite.
 
 ### Reliability
+
 - Timeouts on every external call.
 - Provider failover and circuit breakers.
 - Quota is reserved atomically in Redis, then committed on success or released on failure. Concurrent requests cannot exceed the limit.
 - Fallback responses do not use up the user's daily quota.
+
+> [!IMPORTANT]
+> Found a vulnerability? Please report it privately — see [SECURITY.md](SECURITY.md). Do not open a public issue.
 
 ---
 
@@ -420,36 +515,43 @@ The script uses run-scoped temporary keys (`bench-<run_id>-*`), deletes only its
 
 An honest list of what is **not** built yet:
 
-| Limitation | Effect |
-|---|---|
-| Interview state is kept in server memory | A redeploy or a second worker loses an in-progress interview |
-| No stored token, cost, or latency data | Cost per request cannot be measured yet |
-| No AI quality evaluation | There is no labeled dataset, so claims like "accurate" are untested |
-| Two separate AI gateways (sync and async) | Retry rules can drift between them |
-| Long tasks run inside the web request | Resume and roadmap generation can take a while, with no job queue |
-| No deployment IaC or Docker CI check | Local Dockerfiles and `docker-compose.yml` are included, but Render config and CI image builds are not automated yet |
-| No role-based access control | Users are either logged in or not |
-| Tokens are stored in browser `localStorage` | Readable by scripts on the page if XSS ever occurs |
-| No frontend tests | Only a type check and a build |
-| Needs cloud AI | No local or offline model option yet |
+| Limitation | Effect | Status |
+|---|---|---|
+| Interview state is kept in server memory | A redeploy or a second worker loses an in-progress interview | ⏳ [#35](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/35) |
+| No stored token, cost, or latency data | Cost per request cannot be measured yet | ⏳ [#34](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/34) |
+| No AI quality evaluation | There is no labeled dataset, so claims like "accurate" are untested | 🔴 Open |
+| Two separate AI gateways (sync and async) | Retry rules can drift between them | 🔴 Open |
+| Long tasks run inside the web request | Resume and roadmap generation can take a while, with no job queue | 🔴 Open |
+| No deployment IaC or Docker CI check | Local Dockerfiles and `docker-compose.yml` are included, but Render config and CI image builds are not automated yet | 🔴 Open |
+| No role-based access control | Users are either logged in or not | 🔴 Open |
+| Tokens are stored in browser `localStorage` | Readable by scripts on the page if XSS ever occurs | 🔴 Open |
+| No frontend tests | Only a type check and a build | ⏳ [#36](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/36) |
+| Needs cloud AI | No local or offline model option yet | 🔴 Open |
+
+> [!TIP]
+> **Looking for a first contribution?** Issues labelled [`good first issue`](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/good%20first%20issue) and [`help wanted`](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/help%20wanted) are a great place to start — or pick an open item from the [Roadmap](#roadmap).
 
 ---
 
 ## Roadmap
 
-1. **Measurement:** save provider, tokens, cost, and latency for every AI call; add a metrics endpoint.
-2. **Evaluation:** build labeled test sets for resume scoring and interview grading, and publish the results here.
-3. **Scale:** background jobs for long tasks; move interview state to Redis.
-4. **One AI gateway:** merge the two provider clients into one async client.
-5. **Security hardening:** exact CORS allowlist, cookie-based refresh tokens, role support.
-6. **Deployment:** `render.yaml` / deployment config, Docker build check and `pip-audit` in CI.
-7. **Local model option:** optional small open model so the app works without cloud keys.
+- [ ] **Measurement:** save provider, tokens, cost, and latency for every AI call; add a metrics endpoint. (tracked in [#34](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/34))
+- [ ] **Evaluation:** build labeled test sets for resume scoring and interview grading, and publish the results here.
+- [ ] **Scale:** background jobs for long tasks; move interview state to Redis. (Redis state tracked in [#35](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/35))
+- [ ] **One AI gateway:** merge the two provider clients into one async client.
+- [ ] **Security hardening:** exact CORS allowlist, cookie-based refresh tokens, role support.
+- [ ] **Deployment:** `render.yaml` / deployment config, Docker build check and `pip-audit` in CI.
+- [ ] **Local model option:** optional small open model so the app works without cloud keys.
 
 ---
 
 ## Contributing
 
 Contributions are welcome — bug fixes, features, tests, docs, and UI polish.
+
+| 1. Pick an issue | 2. Fork & branch | 3. Run checks | 4. Open a PR |
+|---|---|---|---|
+| Browse [`good first issue`](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/good%20first%20issue) or [`help wanted`](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/help%20wanted) | Branch from `main` using `feat/`, `fix/`, or `docs/` | `pytest -q` and `npm run lint && npm run build` | Fill the PR template and link your issue |
 
 - Read the [Contributing guide](CONTRIBUTING.md) for setup, checks, and PR rules.
 - Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
@@ -458,14 +560,18 @@ Contributions are welcome — bug fixes, features, tests, docs, and UI polish.
 - Report security issues privately as described in [SECURITY.md](SECURITY.md) — please do not open a public issue.
 - New to the codebase? Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-By contributing, you agree that your contributions are licensed under the
-[MIT License](LICENSE).
+By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
 
 ---
+
+<div align="center">
 
 ## Author and license
 
 Built by **[Anil Pradhan](https://github.com/Anil-Pradhan-web)**, B.Tech CSE student at ITER, SOA University, Bhubaneswar.
 
-License: [MIT](LICENSE) © 2026 Anil Pradhan. You are free to use, modify, and
-distribute this project, including commercially, with attribution.
+License: [MIT](LICENSE) © 2026 Anil Pradhan. You are free to use, modify, and distribute this project, including commercially, with attribution.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
+
+</div>
