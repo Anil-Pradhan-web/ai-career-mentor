@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.svg" alt="AI Career Mentor — deterministic-first career intelligence" width="100%" />
+<img src="frontend/public/icon.svg" alt="AI Career Mentor logo" width="112" height="112" />
 
 # AI Career Mentor
 
@@ -519,14 +519,14 @@ An honest list of what is **not** built yet:
 |---|---|---|
 | Interview state is kept in server memory | A redeploy or a second worker loses an in-progress interview | ⏳ [#35](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/35) |
 | No stored token, cost, or latency data | Cost per request cannot be measured yet | ⏳ [#34](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/34) |
-| No AI quality evaluation | There is no labeled dataset, so claims like "accurate" are untested | 🔴 Open |
-| Two separate AI gateways (sync and async) | Retry rules can drift between them | 🔴 Open |
-| Long tasks run inside the web request | Resume and roadmap generation can take a while, with no job queue | 🔴 Open |
-| No deployment IaC or Docker CI check | Local Dockerfiles and `docker-compose.yml` are included, but Render config and CI image builds are not automated yet | 🔴 Open |
-| No role-based access control | Users are either logged in or not | 🔴 Open |
-| Tokens are stored in browser `localStorage` | Readable by scripts on the page if XSS ever occurs | 🔴 Open |
+| No AI quality evaluation | There is no labeled dataset, so claims like "accurate" are untested | ⏳ [#37](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/37) |
+| Two separate AI gateways (sync and async) | Retry rules can drift between them | ⏳ [#38](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/38) |
+| Long tasks run inside the web request | Resume and roadmap generation can take a while, with no job queue | ⏳ [#39](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/39) |
+| No deployment IaC or Docker CI check | Local Dockerfiles and `docker-compose.yml` are included, but Render config and CI image builds are not automated yet | ⏳ [#40](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/40) |
+| No role-based access control | Users are either logged in or not | ⏳ [#41](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/41) |
+| Tokens are stored in browser `localStorage` | Readable by scripts on the page if XSS ever occurs | ⏳ [#42](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/42) |
 | No frontend tests | Only a type check and a build | ⏳ [#36](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/36) |
-| Needs cloud AI | No local or offline model option yet | 🔴 Open |
+| Needs cloud AI | No local or offline model option yet | ⏳ [#43](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/43) |
 
 > [!TIP]
 > **Looking for a first contribution?** Issues labelled [`good first issue`](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/good%20first%20issue) and [`help wanted`](https://github.com/Anil-Pradhan-web/ai-career-mentor/labels/help%20wanted) are a great place to start — or pick an open item from the [Roadmap](#roadmap).
@@ -536,12 +536,12 @@ An honest list of what is **not** built yet:
 ## Roadmap
 
 - [ ] **Measurement:** save provider, tokens, cost, and latency for every AI call; add a metrics endpoint. (tracked in [#34](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/34))
-- [ ] **Evaluation:** build labeled test sets for resume scoring and interview grading, and publish the results here.
-- [ ] **Scale:** background jobs for long tasks; move interview state to Redis. (Redis state tracked in [#35](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/35))
-- [ ] **One AI gateway:** merge the two provider clients into one async client.
-- [ ] **Security hardening:** exact CORS allowlist, cookie-based refresh tokens, role support.
-- [ ] **Deployment:** `render.yaml` / deployment config, Docker build check and `pip-audit` in CI.
-- [ ] **Local model option:** optional small open model so the app works without cloud keys.
+- [ ] **Evaluation:** build labeled test sets for resume scoring and interview grading, and publish the results here. (tracked in [#37](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/37))
+- [ ] **Scale:** background jobs for long tasks; move interview state to Redis. (tracked in [#35](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/35) and [#39](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/39))
+- [ ] **One AI gateway:** merge the two provider clients into one async client. (tracked in [#38](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/38))
+- [ ] **Security hardening:** exact CORS allowlist, cookie-based refresh tokens, role support. (tracked in [#42](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/42) and [#41](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/41))
+- [ ] **Deployment:** `render.yaml` / deployment config, Docker build check and `pip-audit` in CI. (tracked in [#40](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/40))
+- [ ] **Local model option:** optional small open model so the app works without cloud keys. (tracked in [#43](https://github.com/Anil-Pradhan-web/ai-career-mentor/issues/43))
 
 ---
 
